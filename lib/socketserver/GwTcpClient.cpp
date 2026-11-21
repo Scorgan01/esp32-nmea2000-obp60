@@ -3,13 +3,6 @@
 #include <ESPmDNS.h>
 #include "GwSocketHelper.h"
 
-class ResolveArgs{
-    public:
-        String host;
-        uint32_t timeout;
-        GwTcpClient *client;
-};
-
 bool GwTcpClient::hasConfig(){
     return configured;
 }
@@ -23,6 +16,7 @@ void GwTcpClient::stop()
         LOG_DEBUG(GwLog::DEBUG, "stopping tcp client");
         connection->stop();
     }
+    cancelSearch();
     state = C_DISABLED;
 }
 void GwTcpClient::startResolving(){
@@ -104,7 +98,7 @@ void GwTcpClient::checkConnection()
     LOG_DEBUG(GwLog::DEBUG+3,"TcpClient::checkConnection state=%d, start=%ul, now=%ul",
         (int)state,connectStart,now);
     if (state == C_RESOLVING){
-        //TODO: timeout???
+        pollResolve();
         return;
     }
     if (state == C_RESOLVED){
@@ -183,13 +177,19 @@ GwTcpClient::GwTcpClient(GwLog *logger)
     locker=xSemaphoreCreateMutex();
 }
 GwTcpClient::~GwTcpClient(){
+    stop();
+    cancelSearch();
     if (connection)
-    delete connection;
+        delete connection;
     vSemaphoreDelete(locker);
 }
 void GwTcpClient::begin(int sourceId,String address, uint16_t port,bool allowRead)
 {
     stop();
+    if (connection) {
+        delete connection;          // frees any existing GwBuffers
+        connection = NULL;
+    }
     this->sourceId=sourceId;
     this->remoteAddress = address;
     this->port = port;
@@ -249,39 +249,63 @@ void GwTcpClient::resolveHost(String host)
         GWSYNCHRONIZED(locker);
         resolvedAddress.resolved = false;
     }
-    state = C_RESOLVING;
     error=String("resolving ")+host;
-    ResolveArgs *args=new ResolveArgs();
-    args->host = host;
-    args->timeout = 10000;
-    args->client = this;
-    if (xTaskCreate([](void *p)
-                    {
-                        ResolveArgs *args = (ResolveArgs *)p;
-                        esp_ip4_addr_t addr;
-                        addr.addr = 0;
-                        esp_err_t err = mdns_query_a(args->host.c_str(), args->timeout, &addr);
-                        if (err)
-                        {
-                            args->client->setResolved(IPAddress(), false);
-                        }
-                        else{
-                            args->client->setResolved(IPAddress(addr.addr), true);
-                        }
-                        args->client->logger->logDebug(GwLog::DEBUG,"resolve task end");
-                        delete args;
-                        vTaskDelete(NULL);
-                    },
-                    "resolve", 4000, args, 0, NULL) != pdPASS)
-    {
-            LOG_DEBUG(GwLog::ERROR,"unable to start resolve task");
-            error = "unable to start resolve task";
-            delete args;
+    mdns_search_once_t *s = mdns_query_async_new(host.c_str(), NULL, NULL, MDNS_TYPE_A, 10000, 1, NULL);
+    if (!s) {
+            LOG_DEBUG(GwLog::ERROR,"unable to start resolve");
+            error = "unable to start resolve";
+            // delete args;
             setResolved(IPAddress(), false);
+            return;
+    }
+    {
+        GWSYNCHRONIZED(locker);
+        search = s;
+    }
+    state = C_RESOLVING;
+}
+void GwTcpClient::pollResolve()
+{
+    bool ok = false;
+    IPAddress addr;
+    {
+        GWSYNCHRONIZED(locker);
+        if (!search)
+            return;
+        mdns_result_t *results = NULL;
+        if (!mdns_query_async_get_results(search, 0, &results))
+            return;    // still running
+        for (mdns_result_t *r = results; r && !ok; r = r->next)
+        {
+            for (mdns_ip_addr_t *a = r->addr; a; a = a->next)
+            {
+                if (a->addr.type == ESP_IPADDR_TYPE_V4)
+                {
+                    addr = IPAddress(a->addr.u_addr.ip4.addr);
+                    ok = true;
+                    break;
+                }
+            }
+        }
+        if (results) {
+            mdns_query_results_free(results);
+        }
+        mdns_query_async_delete(search);
+        search = NULL;
+    }   // lock released here
+    setResolved(addr, ok);
+}
+void GwTcpClient::cancelSearch()
+{
+    GWSYNCHRONIZED(locker);
+    if (search)
+    {
+        mdns_query_async_delete(search);
+        search = NULL;
     }
 }
 void GwTcpClient::setResolved(IPAddress addr, bool valid){
-    LOG_DEBUG(GwLog::LOG,"setResolved %s, valid=%s",
+    LOG_DEBUG(GwLog::LOG,"TcpClient::setResolved %s, valid=%s",
         addr.toString().c_str(),(valid?"true":"false"));
     GWSYNCHRONIZED(locker);
     resolvedAddress.address=addr;

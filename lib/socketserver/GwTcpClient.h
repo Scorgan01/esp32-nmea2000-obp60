@@ -2,6 +2,7 @@
 #include "GwSocketConnection.h"
 #include "GwChannelInterface.h"
 #include "GwSynchronized.h"
+#include <mdns.h>
 class GwTcpClient : public GwChannelInterface
 {
     class ResolvedAddress{
@@ -13,6 +14,7 @@ class GwTcpClient : public GwChannelInterface
     GwSocketConnection *connection = NULL;
     String remoteAddress;
     ResolvedAddress resolvedAddress;
+    mdns_search_once_t *search = NULL;   // pending async mDNS query
     uint16_t port = 0;
     unsigned long connectStart=0;
     GwLog *logger;
@@ -43,6 +45,8 @@ private:
     void resolveHost(String host);
     void setResolved(IPAddress addr, bool valid);
     ResolvedAddress getResolved();
+    void cancelSearch();
+    void pollResolve();
 
 public:
     GwTcpClient(GwLog *logger);

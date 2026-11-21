@@ -484,7 +484,7 @@ static void buzzerTaskFunction(void* pvParameters) {
 void createBuzzerTask() {
 #if defined BOARD_OBP60S3
     buzzerQueue = xQueueCreate(4, sizeof(BuzzerRequest));
-    xTaskCreate(buzzerTaskFunction, "BuzzerTask", 1288, nullptr, 4, nullptr); // run buzzer task with slightly higher priority for constant beeps
+    xTaskCreate(buzzerTaskFunction, "buzzer", 1288, nullptr, 4, nullptr); // run buzzer task with slightly higher priority for constant beeps
 #endif
 }
 
@@ -1298,7 +1298,7 @@ void doImageRequest(GwApi *api, int *pageno, const PageStruct pages[MAX_PAGE_NUM
         createPBM(fb, &imageBuffer, GxEPD_WIDTH, GxEPD_HEIGHT);
     }
 
-    AsyncWebServerResponse *response = request->beginResponse_P(200, mimetype, (const uint8_t*)imageBuffer.data(), imageBuffer.size());
+    AsyncWebServerResponse *response = request->beginResponse(200, mimetype, (const uint8_t*)imageBuffer.data(), imageBuffer.size());
     response->addHeader("Content-Disposition", "inline; filename=" + filename);
     request->send(response);
 

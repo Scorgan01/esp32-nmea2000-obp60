@@ -31,6 +31,43 @@
 bool initComplete = false;      // Initialization complete
 int taskRunCounter = 0;         // Task couter for loop section
 
+// ---------- Memory tracking ----------
+// only used for debugging purposes
+void TaskMemState(const char *name, GwLog *logger) {
+    TaskHandle_t h = xTaskGetHandle(name);
+    if (!h) {
+        logger->logDebug(GwLog::LOG, "%-12s MISSING", name);
+        return;
+    }
+    static const char *st[] = {"running", "ready", "blocked", "suspended", "deleted"};
+    logger->logDebug(GwLog::LOG, "%-12s %-9s prio=%u stackFree=%u B core=%d",
+        name,
+        st[eTaskGetState(h)],
+        (unsigned)uxTaskPriorityGet(h),
+        (unsigned)uxTaskGetStackHighWaterMark(h),   // bytes on ESP32
+        (int)xTaskGetAffinity(h));                  // 0, 1, or tskNO_AFFINITY (0x7FFFFFFF)
+}
+
+void AllTaskMemState(GwLog *logger) {
+    const char *names[] = {"async_tcp", "tiT", "wifi", "loop", "OBP60Task", "keyboard",
+                           "buzzer", "readSensors", "handleLeds", "IDLE0", "IDLE1"};
+    for (auto n : names) TaskMemState(n, logger);
+    logger->logDebug(GwLog::LOG, "heap SRAM free=%u B largest=%u B minEver=%u B\nDRAM only free=%u\n",
+        (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+        (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+        (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+        (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT | MALLOC_CAP_DMA));
+}
+
+static void onAllocFail(size_t size, uint32_t caps, const char *fn) {
+    ets_printf("ALLOC FAIL size=%u caps=0x%x fn=%s task=%s free=%u largest=%u\n",
+        (unsigned)size, (unsigned)caps, fn, pcTaskGetName(NULL),
+        (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
+        (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+}
+
+// ---------- End Memory tracking ----------
+
 // Hardware initialization before start all services
 //####################################################################################
 void OBP60Init(GwApi *api){
@@ -54,6 +91,9 @@ void OBP60Init(GwApi *api){
 
     // Init hardware
     hardwareInit(api);
+
+    // Memory tracking - debug only
+    // heap_caps_register_failed_alloc_callback(onAllocFail);
 
 #ifdef BOARD_OBP40S3
     // Deep sleep wakeup configuration
@@ -465,14 +505,13 @@ void OBP60Task(GwApi *api){
     CalibrationData calibrationDataList(logger); // all boat data types which are supposed to be calibrated
     Alarms boatAlarms(boatValues, &commonData, api); // List of all user defined alarm settings
 
-    // Read user settings from config file
-    commonData.obpUnits = readUserConfig(config, logger); // User configuration for OBP unit settings
+    // Read user settings from web config
+    commonData.obpUnits = readUserConfig(config, logger); // Read OBP unit settings from web config
     bool calcTrueWnds = api->getConfig()->getBool(api->getConfig()->calcTrueWnds, false);
     bool smoothCharts = api->getConfig()->getBool(api->getConfig()->smoothCharts, false);
     bool useSimuData = api->getConfig()->getBool(api->getConfig()->useSimuData, false);
-    // Read user settings for calibration and alarms from config file
-    calibrationDataList.readConfig(config);
-    boatAlarms.readConfig(config);
+    calibrationDataList.readConfig(config); // Read calibration settings from web config
+    boatAlarms.readConfig(config);          // Read alarms settings from web config
 
     //fill the page data from config
     numPages=config->getInt(config->visiblePages,1);
@@ -524,6 +563,7 @@ void OBP60Task(GwApi *api){
        }
        // Add list of history buffers to page parameters
        pages[i].parameters.hstryBuffers = &hstryBufferList;
+       delay(1);    // slow down to enable full message logging on USB serial
     }
 
     // add out of band pages "system" and "alarm" (always available)
@@ -548,7 +588,7 @@ void OBP60Task(GwApi *api){
     #ifdef BOARD_OBP40S3
     allParameters.use_syspage = syspage_enabled;
     #endif
-    xTaskCreate(keyboardTask,"keyboard",2000,&allParameters,3, NULL);
+    xTaskCreate(keyboardTask,"keyboard",2048,&allParameters,3, NULL);
     SharedData *shared=new SharedData(api);
     createSensorTask(shared);
 
@@ -757,6 +797,8 @@ void OBP60Task(GwApi *api){
                     // No gps fix but valid home location and time configured
                     commonData.sundata = calcSunsetSunriseRTC(&commonData.data.rtcTime, homelat, homelon, tz);
                 }
+
+                // AllTaskMemState(logger);  // memory status information -> debugging only
             }
             
             // Full display update afer a new selected page and 8s wait time
@@ -870,8 +912,6 @@ void OBP60Task(GwApi *api){
                 // manage boat data
                 trueWind.handleWinds(calcTrueWnds); // calculate true wind data from apparent wind values
                 trueWind.calcOwnBoatVals(); // Calculate MaxTWS, VMG, and VMC, if required boat data is available; MaxAWS is provided by core gateway if AWS is available
-                // trueWind.setMaxWs(); // maintain MaxTWS value in any case; invalid TWS value is considered automatically; MaxAWS is provided by core gateway if AWS is available
-                // trueWind.calcVMG(); // calculate VMG value from STW and TWA, if valid data is available
                 calibrationDataList.handleCalibration(&boatValues); // Process calibration for all boat data in <calibrationDataList>
                 hstryBufferList.handleHstryBufs(useSimuData, commonData); // Handle history buffers for certain boat data for charts and other usage
                 boatAlarms.checkAlarms(); // Test alarm conditions for all defined boat data alarms
@@ -887,7 +927,6 @@ void OBP60Task(GwApi *api){
                         pageChanged = true; // make sure that former page is setup properly for next display
                     callAlarmPage = false;
                 }
-                // LOG_DEBUG(GwLog::DEBUG, "obp60task: alarm count: %d", boatAlarms.countAlarms());
 
                 // Clear display
                 // getdisplay().fillRect(0, 0, getdisplay().width(), getdisplay().height(), commonData.bgcolor);

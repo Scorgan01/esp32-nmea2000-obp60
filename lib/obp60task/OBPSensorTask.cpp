@@ -869,8 +869,7 @@ void sensorTask(void *param){
     vTaskDelete(NULL);
 }
 
-
 void createSensorTask(SharedData *shared){
-    xTaskCreate(sensorTask,"readSensors",10000,shared,3,NULL);
+    xTaskCreate(sensorTask,"readSensors",7168,shared,3, NULL);
 }
 #endif

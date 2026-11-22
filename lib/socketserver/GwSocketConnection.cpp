@@ -148,31 +148,27 @@ GwBuffer::WriteStatus GwSocketConnection::write()
         {
             GwSocketConnection *c = (GwSocketConnection *)param;
             int res = send(c->fd, (void *)buffer, len, MSG_DONTWAIT);
-            if (!c->handleError(res, false))
-                return 0;
-            if (res >= len)
-            {
-                c->pendingWrite = false;
+            size_t written = 0;
+            if (res < 0) {
+                if (errno != EAGAIN && errno != EWOULDBLOCK && errno != ENOMEM && errno != ENOBUFS) {
+                    c->logger->logDebug(GwLog::ERROR, "send error %d on %s", errno, c->remoteIpAddress.c_str());
+                    c->writeError = true;
+                    return 0;
+                }
+            } else {
+                written = res;
             }
-            else
-            {
-                if (!c->pendingWrite)
-                {
+            if (written > 0) {
+                c->lastWrite = millis();        // some bytes were written
+                c->pendingWrite = (written < len);
+            } else if (!c->pendingWrite) {
                     c->lastWrite = millis();
                     c->pendingWrite = true;
-                }
-                else
-                {
-                    //we need to check if we have still not been able
-                    //to write until timeout
-                    if (millis() >= (c->lastWrite + c->writeTimeout))
-                    {
-                        c->logger->logDebug(GwLog::ERROR, "Write timeout on channel %s", c->remoteIpAddress.c_str());
-                        c->writeError = true;
-                    }
-                }
+            } else if (millis() - c->lastWrite >= c->writeTimeout) {
+                c->logger->logDebug(GwLog::ERROR, "Write timeout on channel %s", c->remoteIpAddress.c_str());
+                c->writeError = true;
             }
-            return res;
+            return written;
         },
         this);
     if (writeError)

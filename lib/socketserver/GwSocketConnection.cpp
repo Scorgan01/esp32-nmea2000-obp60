@@ -1,4 +1,7 @@
 #include "GwSocketConnection.h"
+#include <lwip/tcp.h>
+#include <lwip/priv/tcp_priv.h>
+#include <lwip/priv/tcpip_priv.h>
 IPAddress GwSocketConnection::remoteIP(int fd)
 {
     struct sockaddr_storage addr;
@@ -44,10 +47,65 @@ bool GwSocketConnection::hasClient()
 {
     return fd >= 0;
 }
-void GwSocketConnection::stop()
+// Hard abort lwIP pcb of a socket (sends RST, frees the send queue at once).
+// close() keeps pcb alive with all unacked segments until lwIP gives up
+// retransmitting (TCP_MAXRTX), which takes 5..20+ minutes and holds ~1.5k per segment.
+// <SO_LINGER> is not available in prebuilt lwIP as an easy option
+struct GwTcpAbortCall
+{
+    struct tcpip_api_call_data call; // must be first
+    uint32_t localIp;
+    uint32_t remoteIp;
+    uint16_t localPort;
+    uint16_t remotePort;
+    bool found;
+};
+static err_t gwTcpAbortFn(struct tcpip_api_call_data *data)
+{
+    GwTcpAbortCall *a = (GwTcpAbortCall *)data;
+    for (struct tcp_pcb *pcb = tcp_active_pcbs; pcb != NULL; pcb = pcb->next)
+    {
+        if (pcb->local_port != a->localPort || pcb->remote_port != a->remotePort)
+            continue;
+        if (!IP_IS_V4(&pcb->local_ip) || !IP_IS_V4(&pcb->remote_ip))
+            continue;
+        if (ip4_addr_get_u32(ip_2_ip4(&pcb->local_ip)) != a->localIp ||
+            ip4_addr_get_u32(ip_2_ip4(&pcb->remote_ip)) != a->remoteIp)
+            continue;
+        tcp_abort(pcb); // pcb is freed, do not touch it afterwards
+        a->found = true;
+        break;
+    }
+    return ERR_OK;
+}
+static bool gwTcpAbort(int fd)
+{
+    struct sockaddr_in local, remote;
+    socklen_t len = sizeof(local);
+    if (getsockname(fd, (struct sockaddr *)&local, &len) != 0 || local.sin_family != AF_INET)
+        return false;
+    len = sizeof(remote);
+    if (getpeername(fd, (struct sockaddr *)&remote, &len) != 0 || remote.sin_family != AF_INET)
+        return false;
+    GwTcpAbortCall a;
+    memset(&a, 0, sizeof(a));
+    a.localIp = local.sin_addr.s_addr; // both network order, as in ip4_addr_t
+    a.remoteIp = remote.sin_addr.s_addr;
+    a.localPort = ntohs(local.sin_port);
+    a.remotePort = ntohs(remote.sin_port);
+    tcpip_api_call(gwTcpAbortFn, &a.call); // synchronous
+    return a.found;
+}
+
+void GwSocketConnection::stop(bool abort)
 {
     if (fd >= 0)
     {
+        if (abort)
+        {
+            bool aborted = gwTcpAbort(fd);
+            LOG_DEBUG(GwLog::LOG, "abort connection %s: %s", remoteIpAddress.c_str(), aborted ? "ok" : "pcb not found");
+        }
         close(fd);
         fd = -1;
     }

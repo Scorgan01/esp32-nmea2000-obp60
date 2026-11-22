@@ -221,7 +221,7 @@ void GwTcpClient::loop(bool handleRead,bool handleWrite)
             if (rt == GwBuffer::ERROR)
             {
                 LOG_DEBUG(GwLog::ERROR, "write error on %s, closing", connection->remoteIpAddress.c_str());
-                connection->stop();
+                connection->stop(true); // peer is not ack/ing: drop lwIP send queue
             }
         }
     }

@@ -24,7 +24,7 @@ public:
     GwSocketConnection(GwLog *logger, int id, bool allowRead = false);
     void setClient(int fd);
     bool hasClient();
-    void stop();
+    void stop(bool abort = false); // abort: RST + free lwIP send queue immediately
     ~GwSocketConnection();
     bool connected();
     bool enqueue(uint8_t *data, size_t len);

@@ -254,5 +254,5 @@ void handleSpiLeds(void *param){
 }
 
 void createSpiLedTask(LedTaskData *param){
-    xTaskCreate(handleSpiLeds,"handleLeds",4000,param,3,NULL);
+    xTaskCreate(handleSpiLeds,"handleLeds",3072,param,3,NULL);
 }

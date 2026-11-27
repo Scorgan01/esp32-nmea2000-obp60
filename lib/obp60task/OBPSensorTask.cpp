@@ -45,7 +45,7 @@ void sensorTask(void *param){
     RTC_DS1388 ds1388;              // RTC DS1388
     OneWire oneWire(OBP_1WIRE);     // 1Wire bus
     DallasTemperature ds18b20(&oneWire);// Sensors for DS18B20
-    DeviceAddress tempDeviceAddress;// Table for DS18B20 device addresses 
+    DeviceAddress tempDevAddr[8];        // DS18B20 device addresses
 
     // Init sensor stuff
     bool oneWire_ready = false;     // 1Wire initialized and ready to use
@@ -113,10 +113,9 @@ void sensorTask(void *param){
 
     // Settings for 1Wire bus
     String oneWireOn=api->getConfig()->getConfigItem(api->getConfig()->useTempSensor,true)->asString();
-    int numberOfDevices;
+    int numberOfDevices = 0;
     if(String(oneWireOn) == "DS18B20"){
         ds18b20.begin();
-        DeviceAddress tempDeviceAddress;
         numberOfDevices = ds18b20.getDeviceCount();
         // Limit for 8 sensors
         if(numberOfDevices > 8){
@@ -129,13 +128,18 @@ void sensorTask(void *param){
         else{
             api->getLogger()->logDebug(GwLog::LOG,"1Wire modul found at:");
             for(int i=0;i<numberOfDevices; i++){
-                // Search the wire for address
-                if(ds18b20.getAddress(tempDeviceAddress, i)){
-                    api->getLogger()->logDebug(GwLog::LOG,"DS18B20-%01d: %12d", i, tempDeviceAddress[i]);
+                // Search the wire for address once and cache it
+                if(ds18b20.getAddress(tempDevAddr[i], i)){
+                    const uint8_t *a = tempDevAddr[i];
+                    api->getLogger()->logDebug(GwLog::LOG,"DS18B20-%01d: %02X%02X%02X%02X%02X%02X%02X%02X",
+                        i, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
                 } else {
+                    memset(tempDevAddr[i], 0, sizeof(DeviceAddress)); // Invalid address -> getTempC() fails CRC check
                     api->getLogger()->logDebug(GwLog::LOG,"DS18B20-%01d: Sensor with errors, check wiring!", i);
                 }
-            }        
+            }
+            ds18b20.setWaitForConversion(false); // non-blocking conversion
+            ds18b20.requestTemperatures();       // no busy-waiting up to 750ms; result is read next cycle
             oneWire_ready = true;
         }
     }
@@ -558,25 +562,18 @@ void sensorTask(void *param){
         // Send 1Wire data for all temperature sensors to N2K all 2s
         if(millis() > starttime13 + 2000 && String(oneWireOn) == "DS18B20" && oneWire_ready == true){
             starttime13 = millis();
-            float tempC;
-            ds18b20.requestTemperatures();  // Collect all temperature values (max.8)
-            for(int i=0;i<numberOfDevices; i++){
-                // Send only one 1Wire data per loop step (time reduction)
-                if(i == loopCounter % numberOfDevices){
-                    if(ds18b20.getAddress(tempDeviceAddress, i)){
-                        // Read temperature value in Celsius
-                        tempC = ds18b20.getTempC(tempDeviceAddress); 
-                    }
-                    // Send to NMEA200 bus for each sensor with instance number
-                    if(!isnan(tempC)){
-                        sensors.onewireTemp[i] = tempC; // Save values in SensorData
-                        api->getLogger()->logDebug(GwLog::DEBUG,"DS18B20-%1d Temp: %.1f",i,tempC);
-                        SetN2kPGN130316(N2kMsg, 0, i, N2kts_OutsideTemperature, CToKelvin(tempC), N2kDoubleNA);
-                        api->sendN2kMessage(N2kMsg);
-                    }
-                }    
+            // Read only one sensor per cycle (round robin) from the conversion started 2s ago
+            int i = loopCounter % numberOfDevices;
+            float tempC = ds18b20.getTempC(tempDevAddr[i]);  // Read temperature value in Celsius
+            // Send to NMEA200 bus for each sensor with instance number
+            if(tempC != DEVICE_DISCONNECTED_C){
+                sensors.onewireTemp[i] = tempC; // Save values in SensorData
+                api->getLogger()->logDebug(GwLog::DEBUG,"DS18B20-%1d Temp: %.1f",i,tempC);
+                SetN2kPGN130316(N2kMsg, 0, i, N2kts_OutsideTemperature, CToKelvin(tempC), N2kDoubleNA);
+                api->sendN2kMessage(N2kMsg);
             }
             loopCounter++;
+            ds18b20.requestTemperatures();  // Start next conversion for all sensors (non-blocking)
         }
 
         // Send supply voltage value to N2K all 1s

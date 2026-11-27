@@ -870,6 +870,6 @@ void sensorTask(void *param){
 }
 
 void createSensorTask(SharedData *shared){
-    xTaskCreate(sensorTask,"readSensors",7168,shared,3, NULL);
+    xTaskCreatePinnedToCore(sensorTask, "readSensors", 7168, shared, 3, NULL, 1);
 }
 #endif

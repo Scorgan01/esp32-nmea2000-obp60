@@ -23,6 +23,45 @@
 // Timer for hardware functions
 Ticker Timer1(blinkingFlashLED, 500);   // Start Timer1 for flash LED all 500ms
 
+// INA226 power sensor channel (battery, solar, generator)
+struct PowerSensor {
+    INA226 ina;
+    uint8_t number;             // Module number for logging (1...3)
+    bool ready = false;         // Initialized and ready to use
+    float maxCurrent = 10.0;    // Max. current of shunt [A] at SHUNT_VOLTAGE
+    float corrFactor = 1.0;     // Correction factor for fix calibration
+
+    PowerSensor(uint8_t addr, uint8_t num) : ina(addr), number(num) {}
+
+    // Sensor initialization & calibration
+    bool init(const String &shunt, GwLog *logger) {
+        if (!ina.begin()) {
+            LOG_DEBUG(GwLog::ERROR, "Modul %d INA226 not found, check wiring", number);
+            return false;
+        }
+        LOG_DEBUG(GwLog::LOG, "Modul %d INA226 found", number);
+        maxCurrent = shunt.toFloat();
+        float shuntResistor = SHUNT_VOLTAGE / maxCurrent;   // Shunt resistor for max. shunt voltage 75mV
+        LOG_DEBUG(GwLog::LOG, "Calibation Modul %d INA226, Imax:%3.0fA Rs:%7.5fOhm Us:%5.3f", number, maxCurrent, shuntResistor, SHUNT_VOLTAGE);
+        // ina.setMaxCurrentShunt(maxCurrent, shuntResistor);
+        ina.setMaxCurrentShunt(10, 0.01);   // Calibration with fix values (because the original values outer range)
+        corrFactor = (maxCurrent / 10) * (0.001 / shuntResistor) / (maxCurrent / 100); // Correction factor for fix calibration
+        ready = true;
+        return true;
+    }
+
+    // Read bus voltage [V] limited to 0...30V and current [A] with zero jitter suppression
+    void read(double &voltage, double &current) {
+        voltage = ina.getBusVoltage();
+        if (voltage < 0) voltage = 0;       // Limiter for voltage average building
+        if (voltage > 30) voltage = 30;
+        current = ina.getCurrent() * corrFactor;
+        if (fabs(current) <= 0.015 * maxCurrent / 100) {
+            current = 0;                    // Eliminates bit jitter by zero current values
+        }
+    }
+};
+
 // Initialization for all sensors (RS232, I2C, 1Wire, IOs)
 //####################################################################################
 
@@ -39,9 +78,9 @@ void sensorTask(void *param){
     Adafruit_BMP085 bmp085;         // Evironment sensor BMP085 and BMP180
     HTU21D sht21(HTU21D_RES_RH12_TEMP14); // Environment sensor SHT21 and HTU21
     AMS_5600 as5600;                // Rotation sensor AS5600
-    INA226 ina226_1(INA226_I2C_ADDR1);// Power management sensor INA226 Battery
-    INA226 ina226_2(INA226_I2C_ADDR2);// Power management sensor INA226 Solar
-    INA226 ina226_3(INA226_I2C_ADDR3);// Power management sensor INA226 Generator
+    PowerSensor powBattery(INA226_I2C_ADDR1, 1);   // Power management sensor INA226 Battery
+    PowerSensor powSolar(INA226_I2C_ADDR2, 2);     // Power management sensor INA226 Solar
+    PowerSensor powGenerator(INA226_I2C_ADDR3, 3); // Power management sensor INA226 Generator
     RTC_DS1388 ds1388;              // RTC DS1388
     OneWire oneWire(OBP_1WIRE);     // 1Wire bus
     DallasTemperature ds18b20(&oneWire);// Sensors for DS18B20
@@ -58,9 +97,6 @@ void sensorTask(void *param){
     bool BMP180_ready = false;      // BMP180 initialized and ready to use
     bool SHT21_ready = false;       // SHT21 initialized and ready to use
     bool AS5600_ready = false;      // AS5600 initialized and ready to use
-    bool INA226_1_ready = false;    // INA226_1 initialized and ready to use
-    bool INA226_2_ready = false;    // INA226_2 initialized and ready to use
-    bool INA226_3_ready = false;    // INA226_3 initialized and ready to use
 
     // Create integer arrays for average building
     const int avgsize = 300;
@@ -76,7 +112,7 @@ void sensorTask(void *param){
 
     // Direction settings for NMEA0183
     String nmea0183Mode = api->getConfig()->getConfigItem(api->getConfig()->serialDirection, true)->asString();
-    api->getLogger()->logDebug(GwLog::LOG, "NMEA0183 Mode is: %s", nmea0183Mode.c_str());
+    LOG_DEBUG(GwLog::LOG, "NMEA0183 Mode is: %s", nmea0183Mode.c_str());
     pinMode(OBP_DIRECTION_PIN, OUTPUT);
     if (String(nmea0183Mode) == "receive" || String(nmea0183Mode) == "off")
     {
@@ -123,19 +159,19 @@ void sensorTask(void *param){
         }
         if (numberOfDevices < 1) {
             oneWire_ready = false;
-            api->getLogger()->logDebug(GwLog::ERROR,"Modul DS18B20 not found, check wiring");
+            LOG_DEBUG(GwLog::ERROR,"Modul DS18B20 not found, check wiring");
         }
         else{
-            api->getLogger()->logDebug(GwLog::LOG,"1Wire modul found at:");
+            LOG_DEBUG(GwLog::LOG,"1Wire modul found at:");
             for(int i=0;i<numberOfDevices; i++){
                 // Search the wire for address once and cache it
                 if(ds18b20.getAddress(tempDevAddr[i], i)){
                     const uint8_t *a = tempDevAddr[i];
-                    api->getLogger()->logDebug(GwLog::LOG,"DS18B20-%01d: %02X%02X%02X%02X%02X%02X%02X%02X",
+                    LOG_DEBUG(GwLog::LOG,"DS18B20-%01d: %02X%02X%02X%02X%02X%02X%02X%02X",
                         i, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
                 } else {
                     memset(tempDevAddr[i], 0, sizeof(DeviceAddress)); // Invalid address -> getTempC() fails CRC check
-                    api->getLogger()->logDebug(GwLog::LOG,"DS18B20-%01d: Sensor with errors, check wiring!", i);
+                    LOG_DEBUG(GwLog::LOG,"DS18B20-%01d: Sensor with errors, check wiring!", i);
                 }
             }
             ds18b20.setWaitForConversion(false); // non-blocking conversion
@@ -149,10 +185,10 @@ void sensorTask(void *param){
     if(String(rtcOn) == "DS1388"){
         if (!ds1388.begin()) {
             RTC_ready = false;
-            api->getLogger()->logDebug(GwLog::ERROR,"Modul DS1388 not found, check wiring");
+            LOG_DEBUG(GwLog::ERROR,"Modul DS1388 not found, check wiring");
         }
         else{
-            api->getLogger()->logDebug(GwLog::LOG,"Modul DS1388 found");
+            LOG_DEBUG(GwLog::LOG,"Modul DS1388 found");
             uint year = ds1388.now().year();
             if(year < 2023){
                 // ds1388.adjust(DateTime(__DATE__, __TIME__));  // Set date and time from PC file time
@@ -168,11 +204,11 @@ void sensorTask(void *param){
     if(String(gpsOn) == "NEO-6M"){
         Serial2.begin(9600, SERIAL_8N1, OBP_GPS_RX, OBP_GPS_TX, false); // not inverted (false)
         if (!Serial2) {     
-            api->getLogger()->logDebug(GwLog::ERROR,"GPS modul NEO-6M not found, check wiring");
+            LOG_DEBUG(GwLog::ERROR,"GPS modul NEO-6M not found, check wiring");
             GPS_ready = false;
             }
         else{
-            api->getLogger()->logDebug(GwLog::LOG,"GPS modul NEO-M6 found");
+            LOG_DEBUG(GwLog::LOG,"GPS modul NEO-M6 found");
             NMEA0183.SetMessageStream(&Serial2);
             NMEA0183.Open();
             GPS_ready = true;
@@ -181,11 +217,11 @@ void sensorTask(void *param){
     if(String(gpsOn) == "NEO-M8N"){
         Serial2.begin(9600, SERIAL_8N1, OBP_GPS_RX, OBP_GPS_TX, false); // not inverted (false)
         if (!Serial2) {     
-            api->getLogger()->logDebug(GwLog::ERROR,"GPS modul NEO-M8N not found, check wiring");
+            LOG_DEBUG(GwLog::ERROR,"GPS modul NEO-M8N not found, check wiring");
             GPS_ready = false;
             }
         else{
-            api->getLogger()->logDebug(GwLog::LOG,"GPS modul NEO-M8N found");
+            LOG_DEBUG(GwLog::LOG,"GPS modul NEO-M8N found");
             NMEA0183.SetMessageStream(&Serial2);
             NMEA0183.Open();
             GPS_ready = true;
@@ -194,11 +230,11 @@ void sensorTask(void *param){
     if(String(gpsOn) == "ATGM336H"){
         Serial2.begin(9600, SERIAL_8N1, OBP_GPS_RX, OBP_GPS_TX, false); // not inverted (false)
         if (!Serial2) {     
-            api->getLogger()->logDebug(GwLog::ERROR,"GPS modul ATGM336H not found, check wiring");
+            LOG_DEBUG(GwLog::ERROR,"GPS modul ATGM336H not found, check wiring");
             GPS_ready = false;
             }
         else{
-            api->getLogger()->logDebug(GwLog::LOG,"GPS modul ATGM336H found");
+            LOG_DEBUG(GwLog::LOG,"GPS modul ATGM336H found");
             NMEA0183.SetMessageStream(&Serial2);
             NMEA0183.Open();
             GPS_ready = true;
@@ -210,10 +246,10 @@ void sensorTask(void *param){
 
     if(String(envSensors) == "BME280"){
         if (!bme280.begin(BME280_I2C_ADDR)) {
-            api->getLogger()->logDebug(GwLog::ERROR,"Modul BME280 not found, check wiring");
+            LOG_DEBUG(GwLog::ERROR,"Modul BME280 not found, check wiring");
         }
         else{
-            api->getLogger()->logDebug(GwLog::LOG,"Modul BME280 found");
+            LOG_DEBUG(GwLog::LOG,"Modul BME280 found");
             sensors.airTemperature = bme280.readTemperature();
             sensors.airPressure = bme280.readPressure();
             sensors.airHumidity = bme280.readHumidity();
@@ -222,10 +258,10 @@ void sensorTask(void *param){
     }
     else if(String(envSensors) == "BMP280"){
         if (!bmp280.begin(BMP280_I2C_ADDR)) {
-            api->getLogger()->logDebug(GwLog::ERROR,"Modul BMP280 not found, check wiring");
+            LOG_DEBUG(GwLog::ERROR,"Modul BMP280 not found, check wiring");
         }
         else{
-            api->getLogger()->logDebug(GwLog::LOG,"Modul BMP280 found");
+            LOG_DEBUG(GwLog::LOG,"Modul BMP280 found");
             sensors.airTemperature = bmp280.readTemperature();
             sensors.airPressure = bmp280.readPressure();
             BMP280_ready = true;
@@ -233,10 +269,10 @@ void sensorTask(void *param){
     }
     else if(String(envSensors) == "BMP085" || String(envSensors) == "BMP180"){
         if (!bmp085.begin()) {
-            api->getLogger()->logDebug(GwLog::ERROR,"Modul BMP085/BMP180 not found, check wiring");
+            LOG_DEBUG(GwLog::ERROR,"Modul BMP085/BMP180 not found, check wiring");
         }
         else{
-            api->getLogger()->logDebug(GwLog::LOG,"Modul BMP085/BMP180 found");
+            LOG_DEBUG(GwLog::LOG,"Modul BMP085/BMP180 found");
             sensors.airTemperature = bmp085.readTemperature();
             sensors.airPressure = bmp085.readPressure();
             BMP180_ready = true;
@@ -244,10 +280,10 @@ void sensorTask(void *param){
     }
     else if(String(envSensors) == "HTU21" || String(envSensors) == "SHT21"){
         if (!sht21.begin()) {
-            api->getLogger()->logDebug(GwLog::ERROR,"Modul HTU21/SHT21 not found, check wiring");
+            LOG_DEBUG(GwLog::ERROR,"Modul HTU21/SHT21 not found, check wiring");
         }
         else{
-            api->getLogger()->logDebug(GwLog::LOG,"Modul HTU21/SHT21 found");
+            LOG_DEBUG(GwLog::LOG,"Modul HTU21/SHT21 found");
             sensors.airHumidity = sht21.readCompensatedHumidity();
             sensors.airTemperature = sht21.readTemperature();
             SHT21_ready = true;
@@ -263,10 +299,10 @@ void sensorTask(void *param){
     if(String(rotSensor) == "AS5600"){
         Wire.beginTransmission(AS5600_I2C_ADDR);
         if (Wire.endTransmission() != 0) {
-            api->getLogger()->logDebug(GwLog::ERROR,"Modul AS5600 not found, check wiring");
+            LOG_DEBUG(GwLog::ERROR,"Modul AS5600 not found, check wiring");
         }
         else{
-            api->getLogger()->logDebug(GwLog::LOG,"Modul AS5600 found");
+            LOG_DEBUG(GwLog::LOG,"Modul AS5600 found");
             sensors.rotationAngle = DegToRad(as5600.getRawAngle() * 0.087);   // 0...4095 segments = 0.087 degree
             //sensors.magnitude = as5600.getMagnitude();              // Magnetic magnitude in [mT]
             AS5600_ready = true;
@@ -282,75 +318,27 @@ void sensorTask(void *param){
     String powsensor3 = api->getConfig()->getConfigItem(api->getConfig()->usePowSensor3, true)->asString();
     String shunt3 = api->getConfig()->getConfigItem(api->getConfig()->shunt3, true)->asString();
 
-    float shuntResistor = 1.0;  // Default value for shunt resistor
-    float maxCurrent = 10.0;    // Default value for max. current
-    float corrFactor = 1;       // Correction factor for fix calibration
-    
     // Battery sensor initialization
-    if(String(powsensor1) == "INA226"){
-        if (!ina226_1.begin()){
-            api->getLogger()->logDebug(GwLog::ERROR,"Modul 1 INA226 not found, check wiring");
-        }
-        else{
-            api->getLogger()->logDebug(GwLog::LOG,"Modul 1 INA226 found");
-            shuntResistor = SHUNT_VOLTAGE / float(shunt1.toInt());  // Calculate shunt resisitor for max. shunt voltage 75mV
-            maxCurrent = shunt1.toFloat();
-            api->getLogger()->logDebug(GwLog::LOG,"Calibation Modul 2 INA226, Imax:%3.0fA Rs:%7.5fOhm Us:%5.3f", maxCurrent, shuntResistor, SHUNT_VOLTAGE);
-//            ina226_1.setMaxCurrentShunt(maxCurrent, shuntResistor);
-            ina226_1.setMaxCurrentShunt(10, 0.01);  // Calibration with fix values (because the original values outer range)
-            corrFactor = (maxCurrent / 10) * (0.001 / shuntResistor) / (maxCurrent / 100); // Correction factor for fix calibration
-            sensors.batteryVoltage = ina226_1.getBusVoltage();
-            sensors.batteryCurrent = ina226_1.getCurrent() * corrFactor;
-            sensors.batteryPower = ina226_1.getPower() * corrFactor;
-            // Fill average arrays with start values
-            for (int i=1; i<=avgsize+1; ++i) {
-                batV.reading(int(sensors.batteryVoltage * 100));
-                batC.reading(int(sensors.batteryCurrent * 10));
-            }
-            INA226_1_ready = true;
+    if(String(powsensor1) == "INA226" && powBattery.init(shunt1, logger)){
+        powBattery.read(sensors.batteryVoltage, sensors.batteryCurrent);
+        sensors.batteryPower = sensors.batteryVoltage * sensors.batteryCurrent;
+        // Fill average arrays with start values
+        for (int i=1; i<=avgsize+1; ++i) {
+            batV.reading(int(sensors.batteryVoltage * 100));
+            batC.reading(int(sensors.batteryCurrent * 10));
         }
     }
 
     // Solar sensor initialization
-    if(String(powsensor2) == "INA226"){
-        if (!ina226_2.begin()){
-            api->getLogger()->logDebug(GwLog::ERROR,"Modul 2 INA226 not found, check wiring");
-        }
-        else{
-            api->getLogger()->logDebug(GwLog::LOG,"Modul 2 INA226 found");
-            shuntResistor = SHUNT_VOLTAGE / float(shunt2.toInt());  // Calculate shunt resisitor for max. shunt voltage 75mV
-            maxCurrent = shunt2.toFloat();
-            api->getLogger()->logDebug(GwLog::LOG,"Calibation Modul 2 INA226, Imax:%3.0fA Rs:%7.5fOhm Us:%5.3f", maxCurrent, shuntResistor, SHUNT_VOLTAGE);
-//            ina226_1.setMaxCurrentShunt(maxCurrent, shuntResistor);
-            ina226_2.setMaxCurrentShunt(10, 0.01);  // Calibration with fix values (because the original values outer range)
-            corrFactor = (maxCurrent / 10) * (0.001 / shuntResistor) / (maxCurrent / 100); // Correction factor for fix calibration
-            sensors.solarVoltage = ina226_2.getBusVoltage();
-            sensors.solarCurrent = ina226_2.getCurrent() * corrFactor;
-            sensors.solarPower = ina226_2.getPower() * corrFactor;
-            // Fill average arrays with start values
-            INA226_2_ready = true;
-        }
+    if(String(powsensor2) == "INA226" && powSolar.init(shunt2, logger)){
+        powSolar.read(sensors.solarVoltage, sensors.solarCurrent);
+        sensors.solarPower = sensors.solarVoltage * sensors.solarCurrent;
     }
 
     // Generator sensor initialization
-    if(String(powsensor3) == "INA226"){
-        if (!ina226_3.begin()){
-            api->getLogger()->logDebug(GwLog::ERROR,"Modul 3 INA226 not found, check wiring");
-        }
-        else{
-            api->getLogger()->logDebug(GwLog::LOG,"Modul 3 INA226 found");
-            shuntResistor = SHUNT_VOLTAGE / float(shunt3.toInt());  // Calculate shunt resisitor for max. shunt voltage 75mV
-            maxCurrent = shunt3.toFloat();
-            api->getLogger()->logDebug(GwLog::LOG,"Calibation Modul 3 INA226, Imax:%3.0fA Rs:%7.5fOhm Us:%5.3f", maxCurrent, shuntResistor, SHUNT_VOLTAGE);
-//            ina226_1.setMaxCurrentShunt(maxCurrent, shuntResistor);
-            ina226_3.setMaxCurrentShunt(10, 0.01);  // Calibration with fix values (because the original values outer range)
-            corrFactor = (maxCurrent / 10) * (0.001 / shuntResistor) / (maxCurrent / 100); // Correction factor for fix calibration
-            sensors.generatorVoltage = ina226_3.getBusVoltage();
-            sensors.generatorCurrent = ina226_3.getCurrent() * corrFactor;
-            sensors.generatorPower = ina226_3.getPower() * corrFactor;
-            // Fill average arrays with start values
-            INA226_3_ready = true;
-        }
+    if(String(powsensor3) == "INA226" && powGenerator.init(shunt3, logger)){
+        powGenerator.read(sensors.generatorVoltage, sensors.generatorCurrent);
+        sensors.generatorPower = sensors.generatorVoltage * sensors.generatorCurrent;
     }
 
     int rotoffset = api->getConfig()->getConfigItem(api->getConfig()->rotOffset,true)->asInt();
@@ -382,19 +370,19 @@ void sensorTask(void *param){
         api->getStatus(status);
         if (status.wifiClientConnected) {
             const char *ntpServer = api->getConfig()->getCString(api->getConfig()->timeServer);
-            api->getLogger()->logDebug(GwLog::LOG,"Fetching date and time from NTP server '%s'.", ntpServer);
+            LOG_DEBUG(GwLog::LOG,"Fetching date and time from NTP server '%s'.", ntpServer);
             configTime(0, 0, ntpServer); // get time in UTC
             struct tm timeinfo;
             if (getLocalTime(&timeinfo)) {
-                api->getLogger()->logDebug(GwLog::LOG,"NTP time: %04d-%02d-%02d %02d:%02d:%02d UTC", timeinfo.tm_year+1900, timeinfo.tm_mon+1, timeinfo.tm_mday, timeinfo.tm_hour, timeinfo.tm_min, timeinfo.tm_sec);
+                LOG_DEBUG(GwLog::LOG,"NTP time: %04d-%02d-%02d %02d:%02d:%02d UTC", timeinfo.tm_year+1900, timeinfo.tm_mon+1, timeinfo.tm_mday, timeinfo.tm_hour, timeinfo.tm_min, timeinfo.tm_sec);
                 rtc.setTimeStruct(timeinfo);
                 iRTC_ready = true;
                 sensors.rtcValid = true;
             } else {
-                api->getLogger()->logDebug(GwLog::LOG,"NTP time fetch failed!");
+                LOG_DEBUG(GwLog::LOG,"NTP time fetch failed!");
             }
         } else {
-            api->getLogger()->logDebug(GwLog::LOG,"Wifi client not connected, NTP not available.");
+            LOG_DEBUG(GwLog::LOG,"Wifi client not connected, NTP not available.");
         }
     }
 
@@ -475,7 +463,7 @@ void sensorTask(void *param){
                     // sample input: date = "Dec 26 2009", time = "12:34:56"
                     // ds1388.adjust(DateTime("Dec 26 2009", "12:34:56"));
                     DateTime adjusttime(ts);
-                    api->getLogger()->logDebug(GwLog::LOG,"Adjust RTC time via internal GPS: %04d/%02d/%02d %02d:%02d:%02d",adjusttime.year(), adjusttime.month(), adjusttime.day(), adjusttime.hour(), adjusttime.minute(), adjusttime.second());
+                    LOG_DEBUG(GwLog::LOG,"Adjust RTC time via internal GPS: %04d/%02d/%02d %02d:%02d:%02d",adjusttime.year(), adjusttime.month(), adjusttime.day(), adjusttime.hour(), adjusttime.minute(), adjusttime.second());
                     // Adjust RTC time as unix time value
                     ds1388.adjust(adjusttime);
                 }
@@ -490,7 +478,7 @@ void sensorTask(void *param){
                 // sample input: date = "Dec 26 2009", time = "12:34:56"
                 // ds1388.adjust(DateTime("Dec 26 2009", "12:34:56"));
                 DateTime adjusttime(ts);
-                api->getLogger()->logDebug(GwLog::LOG,"Adjust RTC time via N2K/183: %04d/%02d/%02d %02d:%02d:%02d",adjusttime.year(), adjusttime.month(), adjusttime.day(), adjusttime.hour(), adjusttime.minute(), adjusttime.second());
+                LOG_DEBUG(GwLog::LOG,"Adjust RTC time via N2K/183: %04d/%02d/%02d %02d:%02d:%02d",adjusttime.year(), adjusttime.month(), adjusttime.day(), adjusttime.hour(), adjusttime.minute(), adjusttime.second());
                 // Adjust RTC time as unix time value
                 ds1388.adjust(adjusttime);
                 // N2K GPS time ready
@@ -528,8 +516,8 @@ void sensorTask(void *param){
                     // N2K sysTime is double in n2klib
                     double sysTime = (dt.hour() * 3600) + (dt.minute() * 60) + dt.second();
                     if(!isnan(daysAt1970) && !isnan(sysTime)){
-                        //api->getLogger()->logDebug(GwLog::LOG,"RTC time: %04d/%02d/%02d %02d:%02d:%02d",sensors.rtcTime.tm_year+1900,sensors.rtcTime.tm_mon+1, sensors.rtcTime.tm_mday, sensors.rtcTime.tm_hour, sensors.rtcTime.tm_min, sensors.rtcTime.tm_sec);
-                        //api->getLogger()->logDebug(GwLog::LOG,"Send PGN126992: %10d %10d",daysAt1970, (uint16_t)sysTime);
+                        //LOG_DEBUG(GwLog::LOG,"RTC time: %04d/%02d/%02d %02d:%02d:%02d",sensors.rtcTime.tm_year+1900,sensors.rtcTime.tm_mon+1, sensors.rtcTime.tm_mday, sensors.rtcTime.tm_hour, sensors.rtcTime.tm_min, sensors.rtcTime.tm_sec);
+                        //LOG_DEBUG(GwLog::LOG,"Send PGN126992: %10d %10d",daysAt1970, (uint16_t)sysTime);
                         SetN2kPGN126992(N2kMsg,0,daysAt1970,sysTime,N2ktimes_LocalCrystalClock);
                         api->sendN2kMessage(N2kMsg);
                     }
@@ -551,8 +539,8 @@ void sensorTask(void *param){
                     daysAt1970 += 1;
                 }
                 double sysTime = sensors.rtcTime.tm_hour * 3600.0 + sensors.rtcTime.tm_min  * 60.0 + sensors.rtcTime.tm_sec;
-                //api->getLogger()->logDebug(GwLog::LOG, "iRTC time: %04d/%02d/%02d %02d:%02d:%02d", year, month + 1, day, sensors.rtcTime.tm_hour, sensors.rtcTime.tm_min, sensors.rtcTime.tm_sec);
-                //api->getLogger()->logDebug(GwLog::LOG,"Send PGN126992: %10d %10d",daysAt1970, (uint16_t)sysTime);
+                //LOG_DEBUG(GwLog::LOG, "iRTC time: %04d/%02d/%02d %02d:%02d:%02d", year, month + 1, day, sensors.rtcTime.tm_hour, sensors.rtcTime.tm_min, sensors.rtcTime.tm_sec);
+                //LOG_DEBUG(GwLog::LOG,"Send PGN126992: %10d %10d",daysAt1970, (uint16_t)sysTime);
                 SetN2kPGN126992(N2kMsg, 0, daysAt1970, sysTime, N2ktimes_LocalCrystalClock);
                 api->sendN2kMessage(N2kMsg);
             }
@@ -568,7 +556,7 @@ void sensorTask(void *param){
             // Send to NMEA200 bus for each sensor with instance number
             if(tempC != DEVICE_DISCONNECTED_C){
                 sensors.onewireTemp[i] = tempC; // Save values in SensorData
-                api->getLogger()->logDebug(GwLog::DEBUG,"DS18B20-%1d Temp: %.1f",i,tempC);
+                LOG_DEBUG(GwLog::DEBUG,"DS18B20-%1d Temp: %.1f",i,tempC);
                 SetN2kPGN130316(N2kMsg, 0, i, N2kts_OutsideTemperature, CToKelvin(tempC), N2kDoubleNA);
                 api->sendN2kMessage(N2kMsg);
             }
@@ -762,22 +750,8 @@ void sensorTask(void *param){
         // Send battery power value to N2K all 1s
         if(millis() > starttime8 + 1000 && (String(powsensor1) == "INA219" || String(powsensor1) == "INA226")){
             starttime8 = millis();
-            if(String(powsensor1) == "INA226" && INA226_1_ready == true){
-                double voltage = ina226_1.getBusVoltage();
-                // Limiter for voltage average building
-                if(voltage < 0){
-                    voltage = 0;
-                }
-                if(voltage > 30){
-                    voltage = 30;
-                }
-                sensors.batteryVoltage = voltage;
-                sensors.batteryCurrent = ina226_1.getCurrent() * corrFactor;
-                // Eliminates bit jitter by zero current values
-                float factor = maxCurrent / 100;
-                if(sensors.batteryCurrent >= (-0.015 * factor) && sensors.batteryCurrent <= (0.015 * factor)){
-                    sensors.batteryCurrent = 0;
-                }
+            if(powBattery.ready){   // only true if configured as INA226 and found
+                powBattery.read(sensors.batteryVoltage, sensors.batteryCurrent);
                 // Save actual values in average arrays as integer values
                 batV.reading(int(sensors.batteryVoltage * 100));
                 batC.reading(int(sensors.batteryCurrent * 10));
@@ -791,7 +765,6 @@ void sensorTask(void *param){
                 sensors.batteryPower10 = sensors.batteryVoltage10 * sensors.batteryCurrent10;
                 sensors.batteryPower60 = sensors.batteryVoltage60 * sensors.batteryCurrent60;
                 sensors.batteryPower300 = sensors.batteryVoltage300 * sensors.batteryCurrent300;
-//                sensors.batteryPower = ina226_1.getPower() * corrFactor;  // Real value
                 sensors.batteryPower = sensors.batteryVoltage * sensors.batteryCurrent;  // Calculated power value (more stable)
             }
             // Send battery live data to NMEA200 bus
@@ -804,23 +777,8 @@ void sensorTask(void *param){
         // Send solar power value to N2K all 1s
         if(millis() > starttime9 + 1000 && (String(powsensor2) == "INA219" || String(powsensor2) == "INA226")){
             starttime9 = millis();
-            if(String(powsensor2) == "INA226" && INA226_2_ready == true){
-                double voltage = ina226_2.getBusVoltage();
-                // Limiter for voltage average building
-                if(voltage < 0){
-                    voltage = 0;
-                }
-                if(voltage > 30){
-                    voltage = 30;
-                }
-                sensors.solarVoltage = voltage;
-                sensors.solarCurrent = ina226_2.getCurrent() * corrFactor;
-                // Eliminates bit jitter by zero current values
-                float factor = maxCurrent / 100;
-                if(sensors.solarCurrent >= (-0.015 * factor) && sensors.solarCurrent <= (0.015 * factor)){
-                    sensors.solarCurrent = 0;
-                }
-                
+            if(powSolar.ready){   // only true if configured as INA226 and found
+                powSolar.read(sensors.solarVoltage, sensors.solarCurrent);
                 // Calculate power value
                 sensors.solarPower = sensors.solarVoltage * sensors.solarCurrent; // more stable
             }
@@ -834,27 +792,12 @@ void sensorTask(void *param){
         // Send generator power value to N2K all 1s
         if(millis() > starttime10 + 1000 && (String(powsensor3) == "INA219" || String(powsensor3) == "INA226")){
             starttime10 = millis();
-            if(String(powsensor3) == "INA226" && INA226_3_ready == true){
-                double voltage = ina226_3.getBusVoltage();
-                // Limiter for voltage average building
-                if(voltage < 0){
-                    voltage = 0;
-                }
-                if(voltage > 30){
-                    voltage = 30;
-                }
-                sensors.generatorVoltage = voltage;
-                sensors.generatorCurrent = ina226_3.getCurrent() * corrFactor;
-                // Eliminates bit jitter by zero current values
-                float factor = maxCurrent / 100;
-                if(sensors.generatorCurrent >= (-0.015 * factor) && sensors.generatorCurrent <= (0.015 * factor)){
-                    sensors.generatorCurrent = 0;
-                }
-                
+            if(powGenerator.ready){   // only true if configured as INA226 and found
+                powGenerator.read(sensors.generatorVoltage, sensors.generatorCurrent);
                 // Calculate power value
                 sensors.generatorPower = sensors.generatorVoltage * sensors.generatorCurrent; // more stable
             }
-            // Send solar live data to NMEA200 bus
+            // Send generator live data to NMEA200 bus
             if(!isnan(sensors.generatorVoltage) && !isnan(sensors.generatorCurrent)){
                 SetN2kDCBatStatus(N2kMsg, 2, sensors.generatorVoltage, sensors.generatorCurrent, N2kDoubleNA, 1);
                 api->sendN2kMessage(N2kMsg);

@@ -29,7 +29,8 @@ struct PowerSensor {
     uint8_t number;             // Module number for logging (1...3)
     bool ready = false;         // Initialized and ready to use
     float maxCurrent = 10.0;    // Max. current of shunt [A] at SHUNT_VOLTAGE
-    float corrFactor = 1.0;     // Correction factor for fix calibration
+    float corrFactor = 1.0;     // Correction factor for fix calibration /* obsolete because of INA library issue */
+    float shuntResistor = SHUNT_VOLTAGE / 10.0; // Shunt resistor [Ohm], set in init()
 
     PowerSensor(uint8_t addr, uint8_t num) : ina(addr), number(num) {}
 
@@ -41,11 +42,14 @@ struct PowerSensor {
         }
         LOG_DEBUG(GwLog::LOG, "Modul %d INA226 found", number);
         maxCurrent = shunt.toFloat();
-        float shuntResistor = SHUNT_VOLTAGE / maxCurrent;   // Shunt resistor for max. shunt voltage 75mV
-        LOG_DEBUG(GwLog::LOG, "Calibation Modul %d INA226, Imax:%3.0fA Rs:%7.5fOhm Us:%5.3f", number, maxCurrent, shuntResistor, SHUNT_VOLTAGE);
+        if (maxCurrent <= 0) {
+            maxCurrent = 10;
+        }
+        shuntResistor = SHUNT_VOLTAGE / maxCurrent;   // Shunt resistor for max. shunt voltage 75mV
+        LOG_DEBUG(GwLog::LOG, "Calibration Modul %d INA226, Imax:%3.0fA Rs:%7.5fOhm Us:%5.3f", number, maxCurrent, shuntResistor, SHUNT_VOLTAGE);
         // ina.setMaxCurrentShunt(maxCurrent, shuntResistor);
-        ina.setMaxCurrentShunt(10, 0.01);   // Calibration with fix values (because the original values outer range)
-        corrFactor = (maxCurrent / 10) * (0.001 / shuntResistor) / (maxCurrent / 100); // Correction factor for fix calibration
+        ina.setMaxCurrentShunt(10, 0.01);   // Calibration with fix values (because the original values outer range) /* obsolete */
+        corrFactor = (maxCurrent / 10) * (0.001 / shuntResistor) / (maxCurrent / 100); // Correction factor for fix calibration /* obsolete */
         ready = true;
         return true;
     }
@@ -53,9 +57,14 @@ struct PowerSensor {
     // Read bus voltage [V] limited to 0...30V and current [A] with zero jitter suppression
     void read(double &voltage, double &current) {
         voltage = ina.getBusVoltage();
-        if (voltage < 0) voltage = 0;       // Limiter for voltage average building
-        if (voltage > 30) voltage = 30;
-        current = ina.getCurrent() * corrFactor;
+        if (voltage < 0) {
+            voltage = 0;       // Limiter for voltage average building
+        }
+        if (voltage > 30) {
+            voltage = 30;
+        }
+        // current = ina.getCurrent() * corrFactor; // Can only read 40-50% of shunt range due to INA driver limitations
+        current = ina.getShuntVoltage() / shuntResistor;  // I=U/R; uses full range shunt range; no need for corrFactor
         if (fabs(current) <= 0.015 * maxCurrent / 100) {
             current = 0;                    // Eliminates bit jitter by zero current values
         }

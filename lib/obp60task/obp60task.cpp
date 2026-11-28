@@ -635,13 +635,13 @@ void OBP60Task(GwApi *api){
     commonData.date = boatValues.findValueOrCreate("GPSD");      // Load GpsTime
     bool delayedDisplayUpdate = false;  // If select a new pages then make a delayed full display update
     bool cpuspeedsetted = false;    // Marker for change CPU speed 
-    long firststart = millis();     // First start
-    long starttime0 = millis();     // Mainloop
-    long starttime1 = millis();     // Full display refresh for the first 5 min (more often as normal)
-    long starttime2 = millis();     // Full display refresh after 5 min
-    long starttime3 = millis();     // Display update all 1s
-    long starttime4 = millis();     // Delayed display update after 4s when select a new page
-    long starttime5 = millis();     // Calculate sunrise and sunset all 1s
+    const unsigned long firststart = pdTICKS_TO_MS(xTaskGetTickCount()); // loop start
+    unsigned long starttime0 = firststart;  // Mainloop
+    unsigned long starttime1 = firststart;  // Full display refresh for the first 5 min (more often as normal)
+    unsigned long starttime2 = firststart;  // Full display refresh after 5 min
+    unsigned long starttime3 = firststart;  // Display update all 1s
+    unsigned long starttime4 = firststart;  // Delayed display update after 4s when select a new page
+    unsigned long starttime5 = firststart;  // Calculate sunrise and sunset all 1s
 
     pages[pageNumber].page->setupKeys(); // Initialize keys for first page
 
@@ -655,8 +655,13 @@ void OBP60Task(GwApi *api){
     // Main loop runs with 100ms
     //####################################################################################
 
+    TickType_t lastWake = xTaskGetTickCount();
     while (true){
-        delay(100);     // Delay 100ms (loop time)
+        vTaskDelayUntil(&lastWake, pdMS_TO_TICKS(100)); // Precise loop period 100ms, independent of processing time
+        // After a long display update skip the missed periods (no catch up in a burst), but stay on the 100ms grid
+        const TickType_t late = xTaskGetTickCount() - lastWake;
+        lastWake += late - late % pdMS_TO_TICKS(100);
+        const unsigned long now = pdTICKS_TO_MS(lastWake);
         bool keypressed = false;
 
         // Undervoltage detection
@@ -668,7 +673,7 @@ void OBP60Task(GwApi *api){
         }
 
         // Set CPU speed after boot after 1min 
-        if(millis() > firststart + (1 * 60 * 1000) && cpuspeedsetted == false){
+        if(now - firststart >= (1 * 60 * 1000) && cpuspeedsetted == false){
             if(String(cpuspeed) == "80"){
                 setCpuFrequencyMhz(80);
             }
@@ -683,8 +688,8 @@ void OBP60Task(GwApi *api){
             cpuspeedsetted = true;
         }
 
-        if(millis() > starttime0 + 100){
-            starttime0 = millis();
+        if(now - starttime0 >= 100){
+            starttime0 = now;
             commonData.data=shared->getSensorData();
             commonData.data.actpage = pageNumber + 1;
             commonData.data.maxpage = numPages;
@@ -769,8 +774,8 @@ void OBP60Task(GwApi *api){
                     }                  
                     // #9 or #10 Refresh display after a new page after 4s waiting time and if refresh is disabled
                     if(refreshmode == true && (keyboardMessage == 9 || keyboardMessage == 10 || keyboardMessage == 4 || keyboardMessage == 3)){
-                        starttime4 = millis();
-                        starttime2 = millis();      // Reset the timer for full display update
+                        starttime4 = now;
+                        starttime2 = now;      // Reset the timer for full display update
                         delayedDisplayUpdate = true;
                     }                 
                 }
@@ -778,8 +783,8 @@ void OBP60Task(GwApi *api){
             }
 
             // Calculate sunrise, sunset and backlight control with sun status all 1s
-            if(millis() > starttime5 + 1000){
-                starttime5 = millis();
+            if(now - starttime5 >= 1000){
+                starttime5 = now;
                 if(time->valid == true && date->valid == true && lat->valid == true && lon->valid == true){
                     // Provide sundata to all pages
                     commonData.sundata = calcSunsetSunrise(time->value , date->value, lat->value, lon->value, tz);
@@ -802,9 +807,9 @@ void OBP60Task(GwApi *api){
             }
             
             // Full display update afer a new selected page and 8s wait time
-            if(millis() > starttime4 + 8000 && delayedDisplayUpdate == true){
-                starttime1 = millis();
-                starttime2 = millis();
+            if(now - starttime4 >= 8000 && delayedDisplayUpdate == true){
+                starttime1 = now;
+                starttime2 = now;
                 displaySetFullWindow();            // Set full update
                 #ifdef TFT_DISPLAY
                 // TFT LCD doesn't need refresh operations
@@ -833,9 +838,9 @@ void OBP60Task(GwApi *api){
 
             // Subtask E-Ink full refresh all 1 min for the first 5 min after power on or restart
             // This needs for a better display contrast after power on in cold or warm environments
-            if(millis() < firststart + (5 * 60 * 1000) && millis() > starttime1 + (60 * 1000)){
-                starttime1 = millis();
-                starttime2 = millis();
+            if(now - firststart < (5 * 60 * 1000) && now - starttime1 >= (60 * 1000)){
+                starttime1 = now;
+                starttime2 = now;
                 LOG_DEBUG(GwLog::DEBUG,"E-Ink full refresh first 5 min");
                 displaySetFullWindow();            // Set full update
                 #ifdef TFT_DISPLAY
@@ -863,8 +868,8 @@ void OBP60Task(GwApi *api){
             }
 
             // Subtask E-Ink full refresh
-            if(millis() > starttime2 + fullrefreshtime * 60 * 1000){
-                starttime2 = millis();
+            if(now - starttime2 >= fullrefreshtime * 60UL * 1000UL){
+                starttime2 = now;
                 LOG_DEBUG(GwLog::DEBUG,"E-Ink full refresh");
                 #ifdef TFT_DISPLAY
                 // TFT LCD: no special refresh
@@ -900,9 +905,9 @@ void OBP60Task(GwApi *api){
             }
 
             // Display update every 1 second
-            if(millis() > starttime3 + pagetime){
+            if(now - starttime3 >= (unsigned long)pagetime){
                 LOG_DEBUG(GwLog::DEBUG,"Page with refreshtime=%d", pagetime);
-                starttime3 = millis();
+                starttime3 = now;
                 bool pageChanged = (lastPage != pageNumber);
 
                 //refresh data from api

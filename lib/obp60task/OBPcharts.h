@@ -90,7 +90,6 @@ protected:
     double chrtMid = 0.0; // Range mid value
     double rngStep = 5.0; // Defines the step of adjustment (e.g. 10 m/s) for value axis range
     bool recalcRngMid = false; // Flag for re-calculation of mid value of chart for wind data types
-    bool allLeft = true, allRight = true; // indicate whether all chart points are left or right of middle value (only for wind data type)
 
     String dbName = "", dbFormat = ""; // Name and format of data buffer
     BoatDataFmt chrtDataFmt = BoatDataFmt::OTHER; // Data format of chart boat data type
@@ -118,6 +117,7 @@ protected:
     void calcChrtBorders(double& rngMin, double& rngMid, double& rngMax, double& rng); // Calculate chart points for value axis and return range between <min> and <max>
     void drawChartLines(const ChrtDir direction, const int8_t chrtIntv, const double chrtScale); // Draw chart graph
     Pos setChartPoint(const int i, const ChrtDir chrtDir, const double chrtVal, const double chrtScale); // Set current chart point to draw
+    bool allOnOneSide(const double center, int amount); // Check if all of last <amount> buffer values are left or right of <center>
     void drawChrtTimeAxis(const ChrtDir chrtDir, const ChrtSize chrtSz, const int8_t chrtIntv); // Draw time axis of chart, value and lines
     void drawChrtValAxis(const ChrtDir chrtDir, const ChrtSize chrtSz, const bool prntLabel); // Draw value axis of chart, value and lines
     void prntCurrValue(const ChrtDir chrtDir, GwApi::BoatValue& currValue); // Add current boat data value to chart

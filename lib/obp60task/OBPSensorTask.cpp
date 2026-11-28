@@ -100,12 +100,8 @@ void sensorTask(void *param){
 
     // Create integer arrays for average building
     const int avgsize = 300;
-    constexpr int arrayBatV{avgsize};
-    constexpr int arrayBatC{avgsize};
-    movingAvg<int> batV(arrayBatV);
-    movingAvg<int> batC(arrayBatC);
-    batV.begin();
-    batC.begin();
+    movingAvg<int16_t> batV(avgsize);   // Battery voltage (V*100): internal ADC or INA226 #1
+    movingAvg<int16_t> batC(avgsize);   // Battery current (C*10): INA226 #1 only
 
     // Start timer
     Timer1.start(); // Start Timer1 for blinking LED
@@ -140,10 +136,10 @@ void sensorTask(void *param){
         #endif
         sensors.batteryCurrent = 0;
         sensors.batteryPower = 0;
-        // Fill average arrays with start values
+        // Fill average array with start values; no current measurement with internal ADC
+        batV.begin();
         for (int i=1; i<=avgsize+1; ++i) {
-            batV.reading(int(sensors.batteryVoltage * 100));
-            batC.reading(int(sensors.batteryCurrent * 10));
+            batV.reading(int16_t(sensors.batteryVoltage * 100));
         }
     }
 
@@ -323,9 +319,11 @@ void sensorTask(void *param){
         powBattery.read(sensors.batteryVoltage, sensors.batteryCurrent);
         sensors.batteryPower = sensors.batteryVoltage * sensors.batteryCurrent;
         // Fill average arrays with start values
+        batV.begin();
+        batC.begin();
         for (int i=1; i<=avgsize+1; ++i) {
-            batV.reading(int(sensors.batteryVoltage * 100));
-            batC.reading(int(sensors.batteryCurrent * 10));
+            batV.reading(int16_t(sensors.batteryVoltage * 100));
+            batC.reading(int16_t(sensors.batteryCurrent * 10));
         }
     }
 
@@ -580,7 +578,7 @@ void sensorTask(void *param){
             sensors.batteryVoltage = rawVoltage * vslope + voffset; // Calibration  
             #endif
             // Save new data in average array
-            batV.reading(int(sensors.batteryVoltage * 100));
+            batV.reading(int16_t(sensors.batteryVoltage * 100));
             // Calculate the average values for different time lines from integer values
             sensors.batteryVoltage10 = batV.getAvg(10) / 100.0;
             sensors.batteryVoltage60 = batV.getAvg(60) / 100.0;
@@ -753,8 +751,8 @@ void sensorTask(void *param){
             if(powBattery.ready){   // only true if configured as INA226 and found
                 powBattery.read(sensors.batteryVoltage, sensors.batteryCurrent);
                 // Save actual values in average arrays as integer values
-                batV.reading(int(sensors.batteryVoltage * 100));
-                batC.reading(int(sensors.batteryCurrent * 10));
+                batV.reading(int16_t(sensors.batteryVoltage * 100));
+                batC.reading(int16_t(sensors.batteryCurrent * 10));
                 // Calculate the average values for different time lines from integer values
                 sensors.batteryVoltage10 = batV.getAvg(10) / 100.0;
                 sensors.batteryVoltage60 = batV.getAvg(60) / 100.0;

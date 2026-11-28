@@ -62,6 +62,19 @@ struct PowerSensor {
     }
 };
 
+// Environment sensor type found at init
+enum class EnvSensor : uint8_t { None, BME280_RDY, BMP280_RDY, BMP180_RDY, SHT21_RDY };
+
+// Function of rotation sensor AS5600
+enum class RotFunction : uint8_t { None, Rudder, Wind, Trim };
+
+static RotFunction parseRotFunction(const String &s) {
+    if (s == "Rudder") return RotFunction::Rudder;
+    if (s == "Wind") return RotFunction::Wind;
+    if (s == "Mast" || s == "Keel" || s == "Trim" || s == "Boom") return RotFunction::Trim;
+    return RotFunction::None;
+}
+
 // Initialization for all sensors (RS232, I2C, 1Wire, IOs)
 //####################################################################################
 
@@ -92,10 +105,7 @@ void sensorTask(void *param){
     bool RTC_ready = false;         // DS1388 initialized and ready to use
     bool GPS_ready = false;         // GPS initialized and ready to use
     bool N2K_GPS_ready = false;     // GPS time on N2K bus
-    bool BME280_ready = false;      // BME280 initialized and ready to use
-    bool BMP280_ready = false;      // BMP280 initialized and ready to use
-    bool BMP180_ready = false;      // BMP180 initialized and ready to use
-    bool SHT21_ready = false;       // SHT21 initialized and ready to use
+    EnvSensor envSensor = EnvSensor::None; // Environment sensor initialized and ready to use
     bool AS5600_ready = false;      // AS5600 initialized and ready to use
 
     // Create integer arrays for average building
@@ -110,11 +120,11 @@ void sensorTask(void *param){
     String nmea0183Mode = api->getConfig()->getConfigItem(api->getConfig()->serialDirection, true)->asString();
     LOG_DEBUG(GwLog::LOG, "NMEA0183 Mode is: %s", nmea0183Mode.c_str());
     pinMode(OBP_DIRECTION_PIN, OUTPUT);
-    if (String(nmea0183Mode) == "receive" || String(nmea0183Mode) == "off")
+    if (nmea0183Mode == "receive" || nmea0183Mode == "off")
     {
         digitalWrite(OBP_DIRECTION_PIN, false);
     }
-    if (String(nmea0183Mode) == "send")
+    if (nmea0183Mode == "send")
     {
         digitalWrite(OBP_DIRECTION_PIN, true);
     }
@@ -123,7 +133,8 @@ void sensorTask(void *param){
     String powsensor1 = api->getConfig()->getConfigItem(api->getConfig()->usePowSensor1, true)->asString();
     double voffset = (api->getConfig()->getConfigItem(api->getConfig()->vOffset,true)->asString()).toFloat();
     double vslope = (api->getConfig()->getConfigItem(api->getConfig()->vSlope,true)->asString()).toFloat();
-    if(String(powsensor1) == "off"){
+    const bool intPowSensorOn = (powsensor1 == "off");   // Internal ADC voltage measurement
+    if(intPowSensorOn){
         #ifdef VOLTAGE_SENSOR
         float rawVoltage = (float(analogRead(OBP_ANALOG0)) * 3.3 / 4096 + 0.53) * 2;   // Vin = 1/2 for OBP40
         #else
@@ -146,7 +157,7 @@ void sensorTask(void *param){
     // Settings for 1Wire bus
     String oneWireOn=api->getConfig()->getConfigItem(api->getConfig()->useTempSensor,true)->asString();
     int numberOfDevices = 0;
-    if(String(oneWireOn) == "DS18B20"){
+    if(oneWireOn == "DS18B20"){
         ds18b20.begin();
         numberOfDevices = ds18b20.getDeviceCount();
         // Limit for 8 sensors
@@ -178,7 +189,7 @@ void sensorTask(void *param){
 
     // Settings for RTC
     String rtcOn=api->getConfig()->getConfigItem(api->getConfig()->useRTC,true)->asString();
-    if(String(rtcOn) == "DS1388"){
+    if(rtcOn == "DS1388"){
         if (!ds1388.begin()) {
             RTC_ready = false;
             LOG_DEBUG(GwLog::ERROR,"Modul DS1388 not found, check wiring");
@@ -196,51 +207,26 @@ void sensorTask(void *param){
 
     // Settings for GPS sensors
     String gpsOn=api->getConfig()->getConfigItem(api->getConfig()->useGPS,true)->asString();
+
     uint hdopAccuracy = uint(api->getConfig()->getConfigItem(api->getConfig()->hdopAccuracy,true)->asInt());
-    if(String(gpsOn) == "NEO-6M"){
+    if(gpsOn == "NEO-6M" || gpsOn == "NEO-M8N" || gpsOn == "ATGM336H"){
         Serial2.begin(9600, SERIAL_8N1, OBP_GPS_RX, OBP_GPS_TX, false); // not inverted (false)
-        if (!Serial2) {     
-            LOG_DEBUG(GwLog::ERROR,"GPS modul NEO-6M not found, check wiring");
+        if (!Serial2) {
+            LOG_DEBUG(GwLog::ERROR,"GPS modul %s not found, check wiring", gpsOn.c_str());
             GPS_ready = false;
             }
         else{
-            LOG_DEBUG(GwLog::LOG,"GPS modul NEO-M6 found");
+            LOG_DEBUG(GwLog::LOG,"GPS modul %s found", gpsOn.c_str());
             NMEA0183.SetMessageStream(&Serial2);
             NMEA0183.Open();
             GPS_ready = true;
         }
     }
-    if(String(gpsOn) == "NEO-M8N"){
-        Serial2.begin(9600, SERIAL_8N1, OBP_GPS_RX, OBP_GPS_TX, false); // not inverted (false)
-        if (!Serial2) {     
-            LOG_DEBUG(GwLog::ERROR,"GPS modul NEO-M8N not found, check wiring");
-            GPS_ready = false;
-            }
-        else{
-            LOG_DEBUG(GwLog::LOG,"GPS modul NEO-M8N found");
-            NMEA0183.SetMessageStream(&Serial2);
-            NMEA0183.Open();
-            GPS_ready = true;
-        }
-    }
-    if(String(gpsOn) == "ATGM336H"){
-        Serial2.begin(9600, SERIAL_8N1, OBP_GPS_RX, OBP_GPS_TX, false); // not inverted (false)
-        if (!Serial2) {     
-            LOG_DEBUG(GwLog::ERROR,"GPS modul ATGM336H not found, check wiring");
-            GPS_ready = false;
-            }
-        else{
-            LOG_DEBUG(GwLog::LOG,"GPS modul ATGM336H found");
-            NMEA0183.SetMessageStream(&Serial2);
-            NMEA0183.Open();
-            GPS_ready = true;
-        }
-    }
-    
+
     // Settings for environment sensors on I2C bus
     String envSensors=api->getConfig()->getConfigItem(api->getConfig()->useEnvSensor,true)->asString();
 
-    if(String(envSensors) == "BME280"){
+    if(envSensors == "BME280"){
         if (!bme280.begin(BME280_I2C_ADDR)) {
             LOG_DEBUG(GwLog::ERROR,"Modul BME280 not found, check wiring");
         }
@@ -249,10 +235,10 @@ void sensorTask(void *param){
             sensors.airTemperature = bme280.readTemperature();
             sensors.airPressure = bme280.readPressure();
             sensors.airHumidity = bme280.readHumidity();
-            BME280_ready = true;
+            envSensor = EnvSensor::BME280_RDY;
         }
     }
-    else if(String(envSensors) == "BMP280"){
+    else if(envSensors == "BMP280"){
         if (!bmp280.begin(BMP280_I2C_ADDR)) {
             LOG_DEBUG(GwLog::ERROR,"Modul BMP280 not found, check wiring");
         }
@@ -260,10 +246,10 @@ void sensorTask(void *param){
             LOG_DEBUG(GwLog::LOG,"Modul BMP280 found");
             sensors.airTemperature = bmp280.readTemperature();
             sensors.airPressure = bmp280.readPressure();
-            BMP280_ready = true;
+            envSensor = EnvSensor::BMP280_RDY;
         }
     }
-    else if(String(envSensors) == "BMP085" || String(envSensors) == "BMP180"){
+    else if(envSensors == "BMP085" || envSensors == "BMP180"){
         if (!bmp085.begin()) {
             LOG_DEBUG(GwLog::ERROR,"Modul BMP085/BMP180 not found, check wiring");
         }
@@ -271,10 +257,10 @@ void sensorTask(void *param){
             LOG_DEBUG(GwLog::LOG,"Modul BMP085/BMP180 found");
             sensors.airTemperature = bmp085.readTemperature();
             sensors.airPressure = bmp085.readPressure();
-            BMP180_ready = true;
+            envSensor = EnvSensor::BMP180_RDY;
         }
     }
-    else if(String(envSensors) == "HTU21" || String(envSensors) == "SHT21"){
+    else if(envSensors == "HTU21" || envSensors == "SHT21"){
         if (!sht21.begin()) {
             LOG_DEBUG(GwLog::ERROR,"Modul HTU21/SHT21 not found, check wiring");
         }
@@ -282,17 +268,15 @@ void sensorTask(void *param){
             LOG_DEBUG(GwLog::LOG,"Modul HTU21/SHT21 found");
             sensors.airHumidity = sht21.readCompensatedHumidity();
             sensors.airTemperature = sht21.readTemperature();
-            SHT21_ready = true;
+            envSensor = EnvSensor::SHT21_RDY;
         }
     }
 
     // Settings for rotation sensors AS5600 on I2C bus
-    String envsensor = api->getConfig()->getConfigItem(api->getConfig()->useEnvSensor, true)->asString();
-    String rotsensor = api->getConfig()->getConfigItem(api->getConfig()->useRotSensor, true)->asString();
-    String rotfunction = api->getConfig()->getConfigItem(api->getConfig()->rotFunction, true)->asString();
-    String rotSensor=api->getConfig()->getConfigItem(api->getConfig()->useRotSensor,true)->asString();
-    
-    if(String(rotSensor) == "AS5600"){
+    String rotSensor = api->getConfig()->getConfigItem(api->getConfig()->useRotSensor, true)->asString();
+    const RotFunction rotFunction = parseRotFunction(api->getConfig()->getConfigItem(api->getConfig()->rotFunction, true)->asString());
+
+    if(rotSensor == "AS5600"){
         Wire.beginTransmission(AS5600_I2C_ADDR);
         if (Wire.endTransmission() != 0) {
             LOG_DEBUG(GwLog::ERROR,"Modul AS5600 not found, check wiring");
@@ -314,8 +298,13 @@ void sensorTask(void *param){
     String powsensor3 = api->getConfig()->getConfigItem(api->getConfig()->usePowSensor3, true)->asString();
     String shunt3 = api->getConfig()->getConfigItem(api->getConfig()->shunt3, true)->asString();
 
+    // Power sensors enabled in config (INA219 is selectable, but not implemented: values stay 0)
+    const bool powSensor1On = (powsensor1 == "INA219" || powsensor1 == "INA226");
+    const bool powSensor2On = (powsensor2 == "INA219" || powsensor2 == "INA226");
+    const bool powSensor3On = (powsensor3 == "INA219" || powsensor3 == "INA226");
+
     // Battery sensor initialization
-    if(String(powsensor1) == "INA226" && powBattery.init(shunt1, logger)){
+    if(powsensor1 == "INA226" && powBattery.init(shunt1, logger)){
         powBattery.read(sensors.batteryVoltage, sensors.batteryCurrent);
         sensors.batteryPower = sensors.batteryVoltage * sensors.batteryCurrent;
         // Fill average arrays with start values
@@ -328,13 +317,13 @@ void sensorTask(void *param){
     }
 
     // Solar sensor initialization
-    if(String(powsensor2) == "INA226" && powSolar.init(shunt2, logger)){
+    if(powsensor2 == "INA226" && powSolar.init(shunt2, logger)){
         powSolar.read(sensors.solarVoltage, sensors.solarCurrent);
         sensors.solarPower = sensors.solarVoltage * sensors.solarCurrent;
     }
 
     // Generator sensor initialization
-    if(String(powsensor3) == "INA226" && powGenerator.init(shunt3, logger)){
+    if(powsensor3 == "INA226" && powGenerator.init(shunt3, logger)){
         powGenerator.read(sensors.generatorVoltage, sensors.generatorCurrent);
         sensors.generatorPower = sensors.generatorVoltage * sensors.generatorCurrent;
     }
@@ -454,7 +443,7 @@ void sensorTask(void *param){
                 }    
             }
             // Set RTC chip via internal GPS
-            if(rtcOn == "DS1388" && RTC_ready == true && GPS_ready == true){
+            if(RTC_ready == true && GPS_ready == true){
                 api->getBoatDataValues(3,valueList);
                 if(gpsdays->valid && gpsseconds->valid && hdop->valid){
                     long ts = tNMEA0183Msg::daysToTime_t(gpsdays->value - (30*365+7))+floor(gpsseconds->value); // Adjusted to reference year 2000 (-30 years and 7 days for switch years)
@@ -488,7 +477,7 @@ void sensorTask(void *param){
         if (millis() > starttime12 + 500) {
             starttime12 = millis();
             // Send date and time from RTC chip if GPS not ready
-            if (rtcOn == "DS1388" && RTC_ready) {
+            if (RTC_ready) {        // only true if configured as DS1388 and found
                 DateTime dt = ds1388.now();
                 sensors.rtcTime.tm_year  = dt.year() - 1900; // Save values in SensorData
                 sensors.rtcTime.tm_mon = dt.month() - 1;
@@ -546,7 +535,7 @@ void sensorTask(void *param){
         }
 
         // Send 1Wire data for all temperature sensors to N2K all 2s
-        if(millis() > starttime13 + 2000 && String(oneWireOn) == "DS18B20" && oneWire_ready == true){
+        if(oneWire_ready && millis() > starttime13 + 2000){   // only ready if configured as DS18B20 and found
             starttime13 = millis();
             // Read only one sensor per cycle (round robin) from the conversion started 2s ago
             int i = loopCounter % numberOfDevices;
@@ -563,7 +552,7 @@ void sensorTask(void *param){
         }
 
         // Send supply voltage value to N2K all 1s
-        if(millis() > starttime5 + 1000 && String(powsensor1) == "off"){
+        if(intPowSensorOn && millis() > starttime5 + 1000){
             starttime5 = millis();
             float rawVoltage = 0;       // Default value
             #ifdef BOARD_OBP40S3
@@ -638,7 +627,7 @@ void sensorTask(void *param){
             unsigned char TempSource = 2;       // Inside temperature
             unsigned char PressureSource = 0;   // Atmospheric pressure
             unsigned char HumiditySource = 0;   // Inside humidity
-            if(envsensor == "BME280" && BME280_ready == true){
+            if(envSensor == EnvSensor::BME280_RDY){
                 sensors.airTemperature = bme280.readTemperature();
                 sensors.airPressure = bme280.readPressure();
                 sensors.airHumidity = bme280.readHumidity();
@@ -656,7 +645,7 @@ void sensorTask(void *param){
                     api->sendN2kMessage(N2kMsg);
                 }
             }
-            else if(envsensor == "BMP280" && BMP280_ready == true){
+            else if(envSensor == EnvSensor::BMP280_RDY){
                 sensors.airTemperature = bmp280.readTemperature();
                 sensors.airPressure = bmp280.readPressure();
                 // Send to NMEA200 bus
@@ -669,7 +658,7 @@ void sensorTask(void *param){
                     api->sendN2kMessage(N2kMsg);
                 }
             }
-            else if((envsensor == "BMP085" || envsensor == "BMP180") && BMP180_ready == true){
+            else if(envSensor == EnvSensor::BMP180_RDY){
                 sensors.airTemperature = bmp085.readTemperature();
                 sensors.airPressure = bmp085.readPressure();
                 // Send to NMEA200 bus
@@ -682,7 +671,7 @@ void sensorTask(void *param){
                     api->sendN2kMessage(N2kMsg);
                 }
             }
-            else if((envsensor == "SHT21" || envsensor == "HTU21") && SHT21_ready == true){
+            else if(envSensor == EnvSensor::SHT21_RDY){
                 sensors.airHumidity = sht21.readCompensatedHumidity();
                 sensors.airTemperature = sht21.readTemperature();
                 // Send to NMEA200 bus
@@ -701,7 +690,7 @@ void sensorTask(void *param){
         if(millis() > starttime7 + 500){
             starttime7 = millis();
             double rotationAngle=0;
-            if(String(rotsensor) == "AS5600" && AS5600_ready == true && as5600.detectMagnet() == 1){
+            if(AS5600_ready && as5600.detectMagnet() == 1){
                 rotationAngle = as5600.getRawAngle() * 0.087;       // 0...4095 segments = 0.087 degree
                 // Offset correction
                 if(rotoffset >= 0){
@@ -713,7 +702,7 @@ void sensorTask(void *param){
                     rotationAngle = int(rotationAngle) % 360;
                 }
                 // Send to NMEA200 bus as rudder angle values
-                if(!isnan(rotationAngle) && String(rotfunction) == "Rudder"){
+                if(!isnan(rotationAngle) && rotFunction == RotFunction::Rudder){
                     double rudder = rotationAngle - 180;            // Center position is 180°
                     // Rudder limits to +/-45°
                     if(rudder < -45){
@@ -726,12 +715,12 @@ void sensorTask(void *param){
                     api->sendN2kMessage(N2kMsg);
                 }
                 // Send to NMEA200 bus as wind angle values
-                if(!isnan(rotationAngle) && String(rotfunction) == "Wind"){
+                if(!isnan(rotationAngle) && rotFunction == RotFunction::Wind){
                     SetN2kWindSpeed(N2kMsg, 1, 0, DegToRad(rotationAngle), N2kWind_Apprent);
                     api->sendN2kMessage(N2kMsg);
                 }
                 // Send to NMEA200 bus as trim angle values in [%]
-                if(!isnan(rotationAngle) && (String(rotfunction) == "Mast" || String(rotfunction) == "Keel" || String(rotfunction) == "Trim" || String(rotfunction) == "Boom")){
+                if(!isnan(rotationAngle) && rotFunction == RotFunction::Trim){   // Mast, Keel, Trim, Boom
                     int trim = rotationAngle * 100 / 360;           // 0...360° -> 0...100%
                     SetN2kTrimTab(N2kMsg, trim, trim);
                     api->sendN2kMessage(N2kMsg);
@@ -746,7 +735,7 @@ void sensorTask(void *param){
         }
 
         // Send battery power value to N2K all 1s
-        if(millis() > starttime8 + 1000 && (String(powsensor1) == "INA219" || String(powsensor1) == "INA226")){
+        if(powSensor1On && millis() > starttime8 + 1000){
             starttime8 = millis();
             if(powBattery.ready){   // only true if configured as INA226 and found
                 powBattery.read(sensors.batteryVoltage, sensors.batteryCurrent);
@@ -773,7 +762,7 @@ void sensorTask(void *param){
         }
 
         // Send solar power value to N2K all 1s
-        if(millis() > starttime9 + 1000 && (String(powsensor2) == "INA219" || String(powsensor2) == "INA226")){
+        if(powSensor2On && millis() > starttime9 + 1000){
             starttime9 = millis();
             if(powSolar.ready){   // only true if configured as INA226 and found
                 powSolar.read(sensors.solarVoltage, sensors.solarCurrent);
@@ -788,7 +777,7 @@ void sensorTask(void *param){
         }
 
         // Send generator power value to N2K all 1s
-        if(millis() > starttime10 + 1000 && (String(powsensor3) == "INA219" || String(powsensor3) == "INA226")){
+        if(powSensor3On && millis() > starttime10 + 1000){
             starttime10 = millis();
             if(powGenerator.ready){   // only true if configured as INA226 and found
                 powGenerator.read(sensors.generatorVoltage, sensors.generatorCurrent);

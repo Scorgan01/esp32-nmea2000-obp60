@@ -330,17 +330,18 @@ void sensorTask(void *param){
 
     int rotoffset = api->getConfig()->getConfigItem(api->getConfig()->rotOffset,true)->asInt();
 
-    static long loopCounter = 0;    // Loop counter for 1Wire data transmission
-    long starttime0 = millis();     // GPS update all 100ms
-    long starttime5 = millis();     // Voltage update all 1s
-    long starttime6 = millis();     // Environment sensor update all 1s
-    long starttime7 = millis();     // Rotation sensor update all 500ms
-    long starttime8 = millis();     // Battery power sensor update all 1s
-    long starttime9 = millis();     // Solar power sensor update all 1s
-    long starttime10 = millis();    // Generator power sensor update all 1s
-    long starttime11 = millis();    // Copy GPS data to RTC all 5min
-    long starttime12 = millis();    // Get RTC data all 500ms
-    long starttime13 = millis();    // Get 1Wire sensor data all 2s
+    unsigned long loopCounter = 0;       // Loop counter for 1Wire data transmission
+    const unsigned long t0 = pdTICKS_TO_MS(xTaskGetTickCount());
+    unsigned long starttime0 = t0;       // GPS update all 100ms
+    unsigned long starttime5 = t0;       // Voltage update all 1s
+    unsigned long starttime6 = t0;       // Environment sensor update all 2s
+    unsigned long starttime7 = t0;       // Rotation sensor update all 500ms
+    unsigned long starttime8 = t0;       // Battery power sensor update all 1s
+    unsigned long starttime9 = t0;       // Solar power sensor update all 1s
+    unsigned long starttime10 = t0;      // Generator power sensor update all 1s
+    unsigned long starttime11 = t0;      // Copy GPS data to RTC all 1min
+    unsigned long starttime12 = t0;      // Get RTC data all 500ms
+    unsigned long starttime13 = t0;      // Get 1Wire sensor data all 2s
 
     tN2kMsg N2kMsg;
     shared->setSensorData(sensors); //set initially read values
@@ -376,12 +377,14 @@ void sensorTask(void *param){
     // Sensor task loop runs with 100ms
     //####################################################################################
 
+    TickType_t lastWake = xTaskGetTickCount();
     while (true){
-        delay(100);                 // Loop time 100ms
-        Timer1.update();            // Update for Timer2
-        if (millis() > starttime0 + 100)
+        vTaskDelayUntil(&lastWake, pdMS_TO_TICKS(100)); // Precise loop period 100ms, independent of processing time
+        Timer1.update();            // Update for Timer1
+        const unsigned long now = pdTICKS_TO_MS(lastWake);
+        if (now - starttime0 >= 100)
         {
-            starttime0 = millis();
+            starttime0 = now;
             // Send NMEA0183 GPS data on several bus systems (N2K an 0183) all 100ms
             if (GPS_ready == true && hdop->value <= hdopAccuracy)
             {
@@ -422,8 +425,9 @@ void sensorTask(void *param){
         */
 
         // If RTC DS1388 ready, then copy iRTC and GPS data to RTC all 1 min
-        if(millis() > starttime11 + 1*60*1000){
-            starttime11 = millis();
+        if (now - starttime11 >= 1*60*1000)
+        {
+            starttime11 = now;
             // Set RTC chip via iRTC (NTP)
             if(iRTC_ready == true && RTC_ready == true && GPS_ready == false){
                 GwApi::Status status;
@@ -474,8 +478,9 @@ void sensorTask(void *param){
         }
 
         // Send RTC date and time to N2K all 500ms
-        if (millis() > starttime12 + 500) {
-            starttime12 = millis();
+        if (now - starttime12 >= 500)
+        {
+            starttime12 = now;
             // Send date and time from RTC chip if GPS not ready
             if (RTC_ready) {        // only true if configured as DS1388 and found
                 DateTime dt = ds1388.now();
@@ -535,8 +540,8 @@ void sensorTask(void *param){
         }
 
         // Send 1Wire data for all temperature sensors to N2K all 2s
-        if(oneWire_ready && millis() > starttime13 + 2000){   // only ready if configured as DS18B20 and found
-            starttime13 = millis();
+        if (oneWire_ready && (now - starttime13 >= 2000)) {  // only ready if configured as DS18B20 and found
+            starttime13 = now;
             // Read only one sensor per cycle (round robin) from the conversion started 2s ago
             int i = loopCounter % numberOfDevices;
             float tempC = ds18b20.getTempC(tempDevAddr[i]);  // Read temperature value in Celsius
@@ -552,8 +557,8 @@ void sensorTask(void *param){
         }
 
         // Send supply voltage value to N2K all 1s
-        if(intPowSensorOn && millis() > starttime5 + 1000){
-            starttime5 = millis();
+        if (intPowSensorOn && (now - starttime5 >= 1000)) {        
+            starttime5 = now;
             float rawVoltage = 0;       // Default value
             #ifdef BOARD_OBP40S3
             sensors.batteryVoltage = 0; // If no sensor then zero voltage
@@ -622,8 +627,9 @@ void sensorTask(void *param){
         }
 
         // Send data from environment sensor to N2K all 2s
-        if(millis() > starttime6 + 2000){
-            starttime6 = millis();
+        if (now - starttime6 >= 2000)
+        {
+            starttime6 = now;
             unsigned char TempSource = 2;       // Inside temperature
             unsigned char PressureSource = 0;   // Atmospheric pressure
             unsigned char HumiditySource = 0;   // Inside humidity
@@ -687,8 +693,9 @@ void sensorTask(void *param){
         }
 
         // Send rotation angle to N2K all 500ms
-        if(millis() > starttime7 + 500){
-            starttime7 = millis();
+        if (now - starttime7 >= 500)
+        {
+            starttime7 = now;
             double rotationAngle=0;
             if(AS5600_ready && as5600.detectMagnet() == 1){
                 rotationAngle = as5600.getRawAngle() * 0.087;       // 0...4095 segments = 0.087 degree
@@ -735,8 +742,8 @@ void sensorTask(void *param){
         }
 
         // Send battery power value to N2K all 1s
-        if(powSensor1On && millis() > starttime8 + 1000){
-            starttime8 = millis();
+        if (powSensor1On && (now - starttime8 >= 1000)){
+            starttime8 = now;
             if(powBattery.ready){   // only true if configured as INA226 and found
                 powBattery.read(sensors.batteryVoltage, sensors.batteryCurrent);
                 // Save actual values in average arrays as integer values
@@ -762,8 +769,8 @@ void sensorTask(void *param){
         }
 
         // Send solar power value to N2K all 1s
-        if(powSensor2On && millis() > starttime9 + 1000){
-            starttime9 = millis();
+        if (powSensor2On && (now - starttime9 >= 1000)){
+            starttime9 = now;
             if(powSolar.ready){   // only true if configured as INA226 and found
                 powSolar.read(sensors.solarVoltage, sensors.solarCurrent);
                 // Calculate power value
@@ -777,8 +784,8 @@ void sensorTask(void *param){
         }
 
         // Send generator power value to N2K all 1s
-        if(powSensor3On && millis() > starttime10 + 1000){
-            starttime10 = millis();
+        if (powSensor3On && (now - starttime10 >= 1000)){
+            starttime10 = now;
             if(powGenerator.ready){   // only true if configured as INA226 and found
                 powGenerator.read(sensors.generatorVoltage, sensors.generatorCurrent);
                 // Calculate power value

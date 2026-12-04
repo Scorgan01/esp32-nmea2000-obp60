@@ -1,6 +1,8 @@
 #if defined BOARD_OBP60S3 || defined BOARD_OBP40S3
 
 #include <Arduino.h>
+#include <new>
+#include <esp_heap_caps.h>
 #include <Wire.h>         // I2C
 #include <RTClib.h>       // Driver for DS1388 RTC
 #include <PCF8574.h>      // PCF8574 modules from Horter
@@ -28,34 +30,64 @@
 #include "fonts/Atari16px8b.h" // Key label font
 #include "fonts/IBM8x8px.h"
 
+static GwLog *extLogger = nullptr;
+
 // E-Ink Display
 // Definition for e-paper width an height refer OBP60Hardware.h
+#ifndef TFT_DISPLAY
+// Create GxEPD2_BW frame buffer (15k) on first use in PSRAM (placement new).
+// Cannot be a global object, because PSRAM is not initialized at static init time.
+template<typename D, typename P>
+static D *createDisplay(){
+    bool inPsram = true;
+    void *mem = heap_caps_malloc(sizeof(D), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+
+    if (mem == nullptr){
+        // Fallback: no PSRAM available of full -> internal RAM
+        mem = heap_caps_malloc(sizeof(D), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        if (mem == nullptr) {
+            if (extLogger) extLogger->logDebug(GwLog::LOG, "obp60task: Display buffer allocation failed (%u bytes)", (unsigned)sizeof(D));
+            abort();   // display is mandatory
+        }
+        inPsram = false;
+    }
+
+    const char* memType = inPsram ? "PSRAM" : "SRAM";
+    if (extLogger) extLogger->logDebug(GwLog::LOG, "obp60task: Allocated display buffer (%u Bytes) in %s", (unsigned)sizeof(D), memType);
+    return new (mem) D(P(OBP_SPI_CS, OBP_SPI_DC, OBP_SPI_RST, OBP_SPI_BUSY));
+}
+#endif
+
 #ifdef DISPLAY_GDEW042T2
-// Set display type and SPI pins for display
-GxEPD2_BW<GxEPD2_420, GxEPD2_420::HEIGHT> display(GxEPD2_420(OBP_SPI_CS, OBP_SPI_DC, OBP_SPI_RST, OBP_SPI_BUSY)); // GDEW042T2 400x300, UC8176 (IL0398)
-// Export display in new funktion
-GxEPD2_BW<GxEPD2_420, GxEPD2_420::HEIGHT> & getdisplay(){return display;}
+// Display type GDEW042T2 400x300, UC8176 (IL0398)
+GxEPD2_BW<GxEPD2_420, GxEPD2_420::HEIGHT> & getdisplay(){
+    static auto *d = createDisplay<GxEPD2_BW<GxEPD2_420, GxEPD2_420::HEIGHT>, GxEPD2_420>();
+    return *d;
+}
 #endif
 
 #ifdef DISPLAY_GDEY042T81
-// Set display type and SPI pins for display
-GxEPD2_BW<GxEPD2_420_GDEY042T81, GxEPD2_420_GDEY042T81::HEIGHT> display(GxEPD2_420_GDEY042T81(OBP_SPI_CS, OBP_SPI_DC, OBP_SPI_RST, OBP_SPI_BUSY)); // GDEW042T2 400x300, UC8176 (IL0398)
-// Export display in new funktion
-GxEPD2_BW<GxEPD2_420_GDEY042T81, GxEPD2_420_GDEY042T81::HEIGHT> & getdisplay(){return display;}
+// Display type GDEY042T81 400x300
+GxEPD2_BW<GxEPD2_420_GDEY042T81, GxEPD2_420_GDEY042T81::HEIGHT> & getdisplay(){
+    static auto *d = createDisplay<GxEPD2_BW<GxEPD2_420_GDEY042T81, GxEPD2_420_GDEY042T81::HEIGHT>, GxEPD2_420_GDEY042T81>();
+    return *d;
+}
 #endif
 
 #ifdef DISPLAY_GYE042A87
-// Set display type and SPI pins for display
-GxEPD2_BW<GxEPD2_420_GYE042A87, GxEPD2_420_GYE042A87::HEIGHT> display(GxEPD2_420_GYE042A87(OBP_SPI_CS, OBP_SPI_DC, OBP_SPI_RST, OBP_SPI_BUSY)); // GDEW042T2 400x300, UC8176 (IL0398)
-// Export display in new funktion
-GxEPD2_BW<GxEPD2_420_GYE042A87, GxEPD2_420_GYE042A87::HEIGHT> & getdisplay(){return display;}
+// Display type GYE042A87 400x300
+GxEPD2_BW<GxEPD2_420_GYE042A87, GxEPD2_420_GYE042A87::HEIGHT> & getdisplay(){
+    static auto *d = createDisplay<GxEPD2_BW<GxEPD2_420_GYE042A87, GxEPD2_420_GYE042A87::HEIGHT>, GxEPD2_420_GYE042A87>();
+    return *d;
+}
 #endif
 
 #ifdef DISPLAY_SE0420NQ04
-// Set display type and SPI pins for display
-GxEPD2_BW<GxEPD2_420_SE0420NQ04, GxEPD2_420_SE0420NQ04::HEIGHT> display(GxEPD2_420_SE0420NQ04(OBP_SPI_CS, OBP_SPI_DC, OBP_SPI_RST, OBP_SPI_BUSY)); // GDEW042T2 400x300, UC8176 (IL0398)
-// Export display in new funktion
-GxEPD2_BW<GxEPD2_420_SE0420NQ04, GxEPD2_420_SE0420NQ04::HEIGHT> & getdisplay(){return display;}
+// Display type SE0420NQ04 400x300
+GxEPD2_BW<GxEPD2_420_SE0420NQ04, GxEPD2_420_SE0420NQ04::HEIGHT> & getdisplay(){
+    static auto *d = createDisplay<GxEPD2_BW<GxEPD2_420_SE0420NQ04, GxEPD2_420_SE0420NQ04::HEIGHT>, GxEPD2_420_SE0420NQ04>();
+    return *d;
+}
 #endif
 
 #ifdef TFT_DISPLAY
@@ -141,6 +173,7 @@ LedTaskData *ledTaskData=nullptr;
 void hardwareInit(GwApi *api)
 {
     GwLog *logger = api->getLogger();
+    extLogger = logger; // used by createDisplay()
     GwConfigHandler *config = api->getConfig();
 
     Wire.begin(OBP_I2C_SDA, OBP_I2C_SCL);
@@ -690,7 +723,7 @@ static void printBoatValueImpl(const String &sBoatValue, const int16_t x, const 
     // Measure integer part
     int16_t ix1, iy1;
     uint16_t iw, ih;
-    display.setFont(mainFont);
+    getdisplay().setFont(mainFont);
     displayGetTextBounds(integerPart, 0, 0, &ix1, &iy1, &iw, &ih, dsegAdjust);
     intW = ix1 + iw;
 
@@ -699,7 +732,7 @@ static void printBoatValueImpl(const String &sBoatValue, const int16_t x, const 
     if (dot != -1 && decimalPart.length() > 0) {
         int16_t dx1, dy1;
         uint16_t dw, dh;
-        display.setFont(smallDecs ? decimalFont : mainFont);
+        getdisplay().setFont(smallDecs ? decimalFont : mainFont);
         displayGetTextBounds(decimalPart, 0, 0, &dx1, &dy1, &dw, &dh, dsegAdjust);
         decW = dx1 + dw;
     }
@@ -721,13 +754,13 @@ static void printBoatValueImpl(const String &sBoatValue, const int16_t x, const 
     decimalLeftX = startX + intW;
 
     // Draw integer part
-    display.setFont(mainFont);
+    getdisplay().setFont(mainFont);
     getdisplay().setCursor(startX, y);
     getdisplay().print(integerPart);
 
     // Draw decimal part only when present
     if (dot != -1 && decimalPart.length() > 0) {
-        display.setFont(smallDecs ? decimalFont : mainFont);
+        getdisplay().setFont(smallDecs ? decimalFont : mainFont);
         getdisplay().setCursor(decimalLeftX, y);
         getdisplay().print(decimalPart);
     }

@@ -34,7 +34,7 @@
 
     // OBP60 Task
     void OBP60Task(GwApi *param);
-    DECLARE_USERTASK_PARAM(OBP60Task, 13312);   // Need 13kB RAM as stack size
+    DECLARE_USERTASK_PARAM(OBP60Task, 11264);   // Need 11kB RAM as stack size
     #if defined(BOARD_OBP60S3) && defined(TFT_DISPLAY)
     DECLARE_CAPABILITY(obp70,true);
     #endif

@@ -1299,7 +1299,7 @@ void doImageRequest(GwApi *api, int *pageno, const PageStruct pages[MAX_PAGE_NUM
     imgformat.toLowerCase();
     String filename = "Page" + String(*pageno) + "_" +  pages[*pageno].description->pageName + "." + imgformat;
 
-    logger->logDebug(GwLog::LOG,"handle image request [%s]: %s", imgformat, filename);
+    logger->logDebug(GwLog::LOG,"handle image request [%s]: %s", imgformat.c_str(), filename.c_str());
 
     uint8_t *fb = nullptr; // EPD framebuffer
     std::vector<uint8_t> imageBuffer;       // image in webserver transferbuffer
@@ -1312,32 +1312,39 @@ void doImageRequest(GwApi *api, int *pageno, const PageStruct pages[MAX_PAGE_NUM
         return;
     }
 
-    if (imgformat == "gif") {
-        // GIF is commpressed with LZW, so small
-        mimetype = "image/gif";
-        if (!createGIF(fb, &imageBuffer, GxEPD_WIDTH, GxEPD_HEIGHT)) {
-             logger->logDebug(GwLog::LOG,"GIF creation failed: Hashtable init error!");
-             return;
+    try {
+        if (imgformat == "gif") {
+            // GIF is commpressed with LZW, so small
+            mimetype = "image/gif";
+            if (!createGIF(fb, &imageBuffer, GxEPD_WIDTH, GxEPD_HEIGHT)) {
+                 logger->logDebug(GwLog::ERROR,"GIF creation failed: out of memory");
+                 request->send(500, "text/plain", "GIF creation failed.");
+                 return;
+            }
         }
-    }
-    else if (imgformat == "bmp") {
-        // Microsoft BMP bitmap
-        mimetype = "image/bmp";
-        createBMP(fb, &imageBuffer, GxEPD_WIDTH, GxEPD_HEIGHT);
-    }
-    else {
-        // PBM simple portable bitmap
-        mimetype = "image/x-portable-bitmap";
-        createPBM(fb, &imageBuffer, GxEPD_WIDTH, GxEPD_HEIGHT);
+        else if (imgformat == "bmp") {
+            // Microsoft BMP bitmap
+            mimetype = "image/bmp";
+            createBMP(fb, &imageBuffer, GxEPD_WIDTH, GxEPD_HEIGHT);
+        }
+        else {
+            // PBM simple portable bitmap
+            mimetype = "image/x-portable-bitmap";
+            createPBM(fb, &imageBuffer, GxEPD_WIDTH, GxEPD_HEIGHT);
+        }
+    } catch (const std::bad_alloc&) {
+        // avoid abort() / reboot if image buffer cannot be allocated
+        logger->logDebug(GwLog::ERROR,"Screenshot creation failed: out of memory");
+        request->send(500, "text/plain", "Screenshot creation failed: out of memory.");
+        return;
     }
 
-    AsyncWebServerResponse *response = request->beginResponse(200, mimetype, (const uint8_t*)imageBuffer.data(), imageBuffer.size());
+    AsyncResponseStream *response = request->beginResponseStream(mimetype, imageBuffer.size());
     response->addHeader("Content-Disposition", "inline; filename=" + filename);
+    response->write(imageBuffer.data(), imageBuffer.size());
     request->send(response);
-
     imageBuffer.clear();
 }
-
 
 
 // Calculate the distance between two Geo coordinates

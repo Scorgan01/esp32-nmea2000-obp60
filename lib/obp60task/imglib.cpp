@@ -303,12 +303,18 @@ bool createBMP(uint8_t *frameBuffer, std::vector<uint8_t>* imageBuffer, uint16_t
 bool createPBM(uint8_t *frameBuffer, std::vector<uint8_t>* imageBuffer, uint16_t width, uint16_t height) {
     // creates binary PBM image inside imagebuffer 
     // returns bytesize of created image 
-    const char pbm_header[] PROGMEM = "P4\n#Created by OBP60\n400 300\n";
-    size_t pbm_headerSize = sizeof(pbm_header) - 1; // We don't want trailing zero
-    size_t imageSize = pbm_headerSize + width / 8 * height;
-    imageBuffer->resize(imageSize);
-    memcpy(imageBuffer->data(), pbm_header, pbm_headerSize);
-    memcpy(imageBuffer->data() + pbm_headerSize, frameBuffer, width / 8 * height);
+    String pbm_header = String("P4\n#Created by OBP60\n") + width + " " + height + "\n";
+    size_t pbm_headerSize = pbm_header.length();
+    size_t pixelBytes = width / 8 * height;
+    imageBuffer->resize(pbm_headerSize + pixelBytes);
+
+    memcpy(imageBuffer->data(), pbm_header.c_str(), pbm_headerSize);
+
+    // Invert pixels: EPD framebuffer 1=white, PBM 1=black
+    uint8_t *dest = imageBuffer->data() + pbm_headerSize;
+    for (size_t i = 0; i < pixelBytes; i++) {
+        dest[i] = ~frameBuffer[i];
+    }
     return true;
 }
 

@@ -65,7 +65,6 @@ static void onAllocFail(size_t size, uint32_t caps, const char *fn) {
         (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
         (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
 }
-
 // ---------- End Memory tracking ----------
 
 // Hardware initialization before start all services
@@ -91,9 +90,6 @@ void OBP60Init(GwApi *api){
 
     // Init hardware
     hardwareInit(api);
-
-    // Memory tracking - debug only
-    // heap_caps_register_failed_alloc_callback(onAllocFail);
 
 #ifdef BOARD_OBP40S3
     // Deep sleep wakeup configuration
@@ -382,8 +378,6 @@ inline bool underVoltageDetection(float voffset, float vslope) {
 // OBP60 Task
 //####################################################################################
 void OBP60Task(GwApi *api){
-//    vTaskDelete(NULL);
-//    return;
     GwLog *logger=api->getLogger();
     GwConfigHandler *config=api->getConfig();
 #ifdef BOARD_OBP60S3
@@ -574,7 +568,7 @@ void OBP60Task(GwApi *api){
 
     // Display screenshot handler for HTTP request
     // http://192.168.15.1/api/user/OBP60Task/screenshot
-    api->registerRequestHandler("screenshot", [api, &pageNumber, pages](AsyncWebServerRequest *request) {
+    api->registerRequestHandler("screenshot", [api, &pageNumber, &pages](AsyncWebServerRequest *request) {
         doImageRequest(api, &pageNumber, pages, request);
     });
 

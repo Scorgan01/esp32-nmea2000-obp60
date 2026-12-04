@@ -56,7 +56,7 @@ typedef struct GifFilePrivateType {
     uint16_t MaxCode1;              // 1 bigger than max. possible code, in RunningBits bits
     uint16_t LastCode;              // The code before the current code.
     uint16_t CrntCode;              // Current algorithm code
-    uint16_t CrntShiftState;        // Number of bits in CrntShiftDWord
+    int16_t CrntShiftState;         // Number of bits in CrntShiftDWord; must be signed: flush loop runs until <= 0
     uint32_t CrntShiftDWord;        // For bytes decomposition into codes
     uint32_t PixelCount;            // Number of pixels in image
     GifByteType Buf[256];           // Compressed input is buffered here

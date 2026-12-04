@@ -10,6 +10,7 @@
 
 #include <Arduino.h>  // needed for PROGMEM
 #include <vector>
+#include <new>        // std::bad_alloc
 #include "GwLog.h"    // needed for logger
 #include "imglib.h"
 
@@ -322,26 +323,37 @@ bool createGIF(uint8_t *framebuffer, std::vector<uint8_t>* gifBuffer, uint16_t w
     }
     gifprivate.PixelCount = width * height;
 
-    createGifHeader(gifBuffer, width, height);
+    try {
+        createGifHeader(gifBuffer, width, height);
 
-    // Reset compress algorithm parameters.
-    GifSetupCompress(gifBuffer);
+        // Reset compress algorithm parameters.
+        GifSetupCompress(gifBuffer);
 
-    gifBuffer->reserve(4096); // to avoid lots of alloactions
-    GifPixelType line[width];
-    for (int y = 0; y < height; y++) {
-        // convert uint8_t pixels to single pixels
-        for (int x = 0; x < width; x++) {
-            int byteIndex = (y * width + x) / 8;
-            uint8_t bitIndex = 7 - ((y * width + x) % 8);
-            line[x] = (framebuffer[byteIndex] & (uint8_t)(1 << bitIndex)) == 0;
+        gifBuffer->reserve(4096); // to avoid lots of alloactions
+        GifPixelType line[width];
+        for (int y = 0; y < height; y++) {
+            // convert uint8_t pixels to single pixels
+            for (int x = 0; x < width; x++) {
+                int byteIndex = (y * width + x) / 8;
+                uint8_t bitIndex = 7 - ((y * width + x) % 8);
+                line[x] = (framebuffer[byteIndex] & (uint8_t)(1 << bitIndex)) == 0;
+            }
+            gifprivate.PixelCount -= width;
+            GifCompressLine(gifBuffer, line, width);
         }
-        gifprivate.PixelCount -= width;
-        GifCompressLine(gifBuffer, line, width);
+
+        gifBuffer->push_back(TERMINATOR_INTRODUCER);
+    } catch (const std::bad_alloc&) {
+        // catch potential out of memory while growing gifBuffer
+        free((GifHashTableType *)gifprivate.HashTable);
+        gifprivate.HashTable = NULL;
+        gifBuffer->clear();
+        gifBuffer->shrink_to_fit();
+        return false;
     }
 
-    gifBuffer->push_back(TERMINATOR_INTRODUCER);
     free((GifHashTableType *)gifprivate.HashTable);
+    gifprivate.HashTable = NULL;
 
     return true;
 }

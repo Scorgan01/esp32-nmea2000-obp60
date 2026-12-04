@@ -430,7 +430,7 @@ protected:
     status["salt"] = buffer;
     status["fwtype"]= firmwareType;
     status["chipid"]=CONFIG_IDF_FIRMWARE_CHIP_ID;
-    status["heap"]=(long)xPortGetFreeHeapSize();
+    status["heap"]=(long)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     Nmea2kTwai::Status n2kState=NMEA2000.getStatus();
     Nmea2kTwai::STATE driverState=n2kState.state;
     if (driverState == Nmea2kTwai::ST_RUNNING){
@@ -726,8 +726,8 @@ void handleConfigRequestData(AsyncWebServerRequest *request, uint8_t *data, size
         request->send(200,"application/json",JSON_OK);
         logger.flush();
         logger.logDebug(GwLog::DEBUG,"Heap free=%ld, minFree=%ld",
-          (long)xPortGetFreeHeapSize(),
-          (long)xPortGetMinimumEverFreeHeapSize()
+          (long)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+          (long)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)
         );
         logger.flush();
         delayedRestart();
@@ -945,8 +945,8 @@ void setup() {
   timers.addAction(HEAP_REPORT_TIME,[](){
     if (logger.isActive(GwLog::DEBUG)){
       logger.logDebug(GwLog::DEBUG,"Heap free=%ld, minFree=%ld",
-          (long)xPortGetFreeHeapSize(),
-          (long)xPortGetMinimumEverFreeHeapSize()
+          (long)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+          (long)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)
       );
       logger.logDebug(GwLog::DEBUG,"Main loop %s",monitor.getLog().c_str());
     }

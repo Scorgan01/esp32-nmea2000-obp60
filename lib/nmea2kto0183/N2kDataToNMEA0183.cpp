@@ -1161,6 +1161,46 @@ private:
         }
     }
 
+    static double uint8ToDouble(unsigned char v){
+        if (v == N2kUInt8NA) return N2kDoubleNA;
+        return (double)v;
+    }
+
+    void HandleDCDetailedStatus(const tN2kMsg &N2kMsg)
+    {
+        unsigned char SID=-1;
+        unsigned char DCInstance;
+        tN2kDCType DCType;
+        unsigned char StateOfCharge;
+        unsigned char StateOfHealth;
+        double TimeRemaining=N2kDoubleNA;
+        double RippleVoltage=N2kDoubleNA;
+        double Capacity=N2kDoubleNA; // not mapped
+        if (ParseN2kPGN127506(N2kMsg,SID,DCInstance,DCType,StateOfCharge,StateOfHealth,
+                TimeRemaining,RippleVoltage,Capacity)){
+            // field indexes 3...6 of XDRBAT, 0...2 are applied by 127508
+            double values[4]={
+                uint8ToDouble(StateOfCharge),
+                uint8ToDouble(StateOfHealth),
+                TimeRemaining,
+                RippleVoltage
+            };
+            int i=0;
+            for (int f=0;f<4;f++){
+                GwXDRFoundMapping mapping=xdrMappings->getMapping(values[f],XDRBAT,(int)DCType,f+3,DCInstance);
+                if (updateDouble(&mapping,values[f])) {
+                    LOG_DEBUG(GwLog::DEBUG+1,"found DC detailed status mapping %s",mapping.definition->toString().c_str());
+                    addToXdr(mapping.buildXdrEntry(values[f]));
+                    i++;
+                }
+            }
+            if (i>0) finalizeXdr();
+        } else {
+            LOG_DEBUG(GwLog::DEBUG+1,"unable to parse PGN %d",N2kMsg.PGN);
+        }
+
+    }
+
     void HandleBatteryStatus(const tN2kMsg &N2kMsg)
     {
         unsigned char SID=-1;
@@ -1472,6 +1512,7 @@ private:
       converters.registerConverter(129540UL, &N2kToNMEA0183Functions::HandleSats);
       converters.registerConverter(127251UL, &N2kToNMEA0183Functions::HandleROT);
       converters.registerConverter(127505UL, &N2kToNMEA0183Functions::HandleFluidLevel);
+      converters.registerConverter(127506UL, &N2kToNMEA0183Functions::HandleDCDetailedStatus);
       converters.registerConverter(127508UL, &N2kToNMEA0183Functions::HandleBatteryStatus);
       converters.registerConverter(129283UL, &N2kToNMEA0183Functions::HandleXTE);
       converters.registerConverter(129284UL, &N2kToNMEA0183Functions::HandleNavigation);

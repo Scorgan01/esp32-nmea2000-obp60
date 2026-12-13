@@ -189,6 +189,12 @@ private:
         if (N2kIsNA(v)) return N2kInt8NA;
         return v;
     }
+    unsigned char toUint8(double v){
+        if (N2kIsNA(v)) return N2kUInt8NA;
+        if (v < 0) return 0;
+        if (v > 250) return 250; //values above are reserved
+        return (unsigned char)(v + 0.5);
+    }
     
     void convertXDR(const SNMEA0183Msg &msg){
         XdrMappingList foundMappings;
@@ -247,11 +253,25 @@ private:
                 }
                 break;
             case XDRBAT:
-                if (fillFieldList(current, fields, 3))
+                if (current.field() <= 2)
                 {
-                    SetN2kPGN127508(n2kMsg, current.mapping.instanceId,
-                                    fields[0], fields[1], fields[2]);
-                    send(n2kMsg,msg.sourceId, buildN2KKey(n2kMsg, current.mapping));
+                    if (fillFieldList(current, fields, 3))
+                    {
+                        SetN2kPGN127508(n2kMsg, current.mapping.instanceId,
+                                        fields[0], fields[1], fields[2]);
+                        send(n2kMsg,msg.sourceId, buildN2KKey(n2kMsg, current.mapping));
+                    }
+                }
+                else
+                {
+                    if (fillFieldList(current, fields, 7, 3))
+                    {
+                        SetN2kPGN127506(n2kMsg, 1, current.mapping.instanceId,
+                                        (tN2kDCType)(current.selector()),
+                                        toUint8(fields[3]), toUint8(fields[4]),
+                                        fields[5], fields[6]);
+                        send(n2kMsg,msg.sourceId, buildN2KKey(n2kMsg, current.mapping));
+                    }
                 }
                 break;
             case XDRTEMP:
@@ -1047,9 +1067,9 @@ private:
         converters.registerConverter(
             130310UL,
             String(F("MTW")), &NMEA0183DataToN2KFunctions::convertMTW);             
-        unsigned long *xdrpgns=new unsigned long[8]{127505UL,127508UL,130312UL,130313UL,130314UL,127489UL,127488UL,127257UL};    
+        unsigned long *xdrpgns=new unsigned long[9]{127505UL,127506UL,127508UL,130312UL,130313UL,130314UL,127489UL,127488UL,127257UL};
         converters.registerConverter(
-            8,
+            9,
             xdrpgns,
             F("XDR"), &NMEA0183DataToN2KFunctions::convertXDR);
         unsigned long *aispgns=new unsigned long[7]{129810UL,129809UL,129040UL,129039UL,129802UL,129794UL,129038UL};

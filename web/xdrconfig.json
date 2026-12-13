@@ -297,12 +297,23 @@
         ]
     },
     "Battery":{
-        "d":"127508",
+        "d":"127508,127506",
         "id":9,
+        "selector":[
+            {"l":"Battery(0)","v":"0"},
+            {"l":"Alternator(1)","v":"1"},
+            {"l":"Converter(2)","v":"2"},
+            {"l":"SolarCell(3)","v":"3"},
+            {"l":"WindGenerator(4)","v":"4"}
+        ],
         "fields":[
-            {"l":"BatteryVoltage","t":2},
-            {"l":"BatteryCurrent","t":3},
-            {"l":"BatteryTemperature","t":4}
+            {"l":"BatteryVoltage","v":0,"t":2},
+            {"l":"BatteryCurrent","v":1,"t":3},
+            {"l":"BatteryTemperature","v":2,"t":4},
+            {"l":"StateOfCharge","v":3,"t":9},
+            {"l":"StateOfHealth","v":4,"t":9},
+            {"l":"TimeRemaining","v":5,"t":9},
+            {"l":"RippleVoltage","v":6,"t":2}
         ]
     },
     "Engine":{

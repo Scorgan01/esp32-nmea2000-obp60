@@ -4,7 +4,7 @@
 #include "OBP60Extensions.h"
 #include "OBPDataOperations.h"
 
-struct Pos {
+struct tPos {
     int x;
     int y;
 };
@@ -62,7 +62,7 @@ protected:
         { "formatKnots", { 2.572, 2.572 } }, // default speed range in m/s
         { "formatDepth", { 10.0, 5.0 } }, // default depth range in m
         { "kelvinToC", { 20.0, 5.0 } }, // default temp range in °C/K
-        { "formatRot", { 10.0 * DEG_TO_RAD, 5.0 * DEG_TO_RAD } }, // default rotation range 10 degrees
+        { "formatRot", { 2.0 * DEG_TO_RAD, 1.0 * DEG_TO_RAD } }, // default rotation range 10 degrees
         { "formatXdr:P:P", { 4000.0, 1000.0 } } // default pressure range in Pascal (hPa * 100); XDR <B> (bar) format is represented in gateway in the same way
     };
 
@@ -83,7 +83,7 @@ protected:
     int hGap = 11; // gap between 2 horizontal charts; actual gap is 2x <gap>
     int vGap = 17; // gap between 2 vertical charts; actual gap is 2x <gap>
     int timAxis = 0, valAxis = 0; // size of time and value chart axis
-    Pos cRoot = {0, 0}; // start point of chart area
+    tPos cRoot = {0, 0}; // start point of chart area
     double chrtRng = 0.0; // Range of buffer values from min to max value
     double chrtMin = 0.0; // Range low end value
     double chrtMax = 0.0; // Range high end value
@@ -116,7 +116,7 @@ protected:
     void getBufferStartNSize(const int8_t chrtIntv); // Identify buffer size and buffer start position for chart
     void calcChrtBorders(double& rngMin, double& rngMid, double& rngMax, double& rng); // Calculate chart points for value axis and return range between <min> and <max>
     void drawChartLines(const ChrtDir direction, const int8_t chrtIntv, const double chrtScale); // Draw chart graph
-    Pos setChartPoint(const int i, const ChrtDir chrtDir, const double chrtVal, const double chrtScale); // Set current chart point to draw
+    tPos setChartPoint(const int i, const ChrtDir chrtDir, const double chrtVal, const double chrtScale); // Set current chart point to draw
     bool allOnOneSide(const double center, int amount); // Check if all of last <amount> buffer values are left or right of <center>
     void drawChrtTimeAxis(const ChrtDir chrtDir, const ChrtSize chrtSz, const int8_t chrtIntv); // Draw time axis of chart, value and lines
     void drawChrtValAxis(const ChrtDir chrtDir, const ChrtSize chrtSz, const bool prntLabel); // Draw value axis of chart, value and lines

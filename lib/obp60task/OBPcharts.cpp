@@ -252,35 +252,47 @@ void Chart::getBufferStartNSize(const int8_t chrtIntv)
 // check and adjust chart range and set range borders and range middle
 void Chart::calcChrtBorders(double& rngMin, double& rngMid, double& rngMax, double& rng)
 {
-    if (chrtDataFmt == BoatDataFmt::WIND || chrtDataFmt == BoatDataFmt::COURSE || chrtDataFmt == BoatDataFmt::ROTATION) {
+    if (chrtDataFmt == BoatDataFmt::ROTATION) {
+        // rotation is a signed rate; range is symmetric around <rngMid> = 0
+        rngMid = 0.0;
+        double halfRng = rng / 2.0; // we calculate with range between <rngMid> and edges
 
-        // calculate rngMid
-        if (chrtDataFmt == BoatDataFmt::ROTATION) {
-            // if chart data is of type 'rotation', we want to have <rndMid> always to be '0'
-            rngMid = 0;
-
-        } else { // WIND: Chart data is of type 'course' or 'wind'
-
-            // initialize <rngMid> if data buffer has just been started filling
-            if ((count == 1 && rngMid == 0) || rngMid == dbMAX_VAL) {
-                recalcRngMid = true;
+        double currMinVal = dataBuf.getMin(numBufVals);
+        double currMaxVal = dataBuf.getMax(numBufVals);
+        if (currMinVal != dbMAX_VAL && currMaxVal != dbMAX_VAL) { // valid data available
+            double tmpRng = std::ceil(std::max(-currMinVal, currMaxVal) / rngStep) * rngStep;
+            if (tmpRng > halfRng) {   // expand chart range to new value
+                halfRng = tmpRng;
+            } else if (tmpRng + rngStep < halfRng) {   // Contract chart range for higher resolution if possible
+                halfRng = std::max(dfltRng / 2.0, tmpRng);
             }
+        }
 
-            if (recalcRngMid) {
-                // Set rngMid
+        rngMin = rngMid - halfRng;
+        rngMax = rngMid + halfRng;
+        rng = halfRng * 2.0;
 
-                rngMid = dataBuf.getCircularMid(numBufVals);
+    } else if (chrtDataFmt == BoatDataFmt::WIND || chrtDataFmt == BoatDataFmt::COURSE) {
 
-                if (rngMid == dbMAX_VAL) {
-                    rngMid = 0;
-                } else {
-                    rngMid = std::round(rngMid / rngStep) * rngStep; // round new center value to next <rngStep> value
-                }
-                recalcRngMid = false; // Reset flag for <rngMid> determination
+        // initialize <rngMid> if data buffer has just been started filling
+        if ((count == 1 && rngMid == 0) || rngMid == dbMAX_VAL) {
+            recalcRngMid = true;
+        }
 
-                // LOG_DEBUG(GwLog::DEBUG, "calcChrtRange: rngMin: %.1f°, rngMid: %.1f°, rngMax: %.1f°, rng: %.1f°, rngStep: %.1f°", rngMin * RAD_TO_DEG, rngMid * RAD_TO_DEG, rngMax * RAD_TO_DEG,
-                //     rng * RAD_TO_DEG, rngStep * RAD_TO_DEG);
+        if (recalcRngMid) {
+            // Set rngMid
+
+            rngMid = dataBuf.getCircularMid(numBufVals);
+
+            if (rngMid == dbMAX_VAL) {
+                rngMid = 0;
+            } else {
+                rngMid = std::round(rngMid / rngStep) * rngStep; // round new center value to next <rngStep> value
             }
+            recalcRngMid = false; // Reset flag for <rngMid> determination
+
+            // LOG_DEBUG(GwLog::DEBUG, "calcChrtRange: rngMin: %.1f°, rngMid: %.1f°, rngMax: %.1f°, rng: %.1f°, rngStep: %.1f°", rngMin * RAD_TO_DEG, rngMid * RAD_TO_DEG, rngMax * RAD_TO_DEG,
+            //     rng * RAD_TO_DEG, rngStep * RAD_TO_DEG);
         }
 
         // check and adjust range between left, mid, and right chart limit
@@ -310,13 +322,12 @@ void Chart::calcChrtBorders(double& rngMin, double& rngMid, double& rngMax, doub
         double currMaxVal = dataBuf.getMax(numBufVals);
 
         if (currMinVal == dbMAX_VAL || currMaxVal == dbMAX_VAL) { // no valid data
-            auto chkIsNaN = [](double& val) { if (std::isnan(val)) val = 0.0; }; // define inline function
             // range values can be undefined if boat data type has not been created at time of chart printing (e.g. XDR data types)
             // we set them to "0.0" then
-            chkIsNaN(rngMin);
-            chkIsNaN(rngMid);
-            chkIsNaN(rngMax);
-            chkIsNaN(rng);
+            if (std::isnan(rngMin)) rngMin = 0.0;
+            if (std::isnan(rngMid)) rngMid = 0.0;
+            if (std::isnan(rngMax)) rngMax = 0.0;
+            if (std::isnan(rng)) rng = 0.0;
             return;
         }
 
@@ -349,7 +360,7 @@ void Chart::calcChrtBorders(double& rngMin, double& rngMid, double& rngMax, doub
 void Chart::drawChartLines(const ChrtDir chrtDir, const int8_t chrtIntv, const double chrtScale)
 {
     double chrtVal; // Current data value
-    Pos point, prevPoint; // current and previous chart point
+    tPos point, prevPoint; // current and previous chart point
 
     for (int i = 0; i < (numBufVals / chrtIntv); i++) {
 
@@ -366,7 +377,7 @@ void Chart::drawChartLines(const ChrtDir chrtDir, const int8_t chrtIntv, const d
             if ((i == 0) || (chrtPrevVal == dbMAX_VAL)) {
                 prevPoint = point; // just a dot for 1st chart point or after some invalid values
 
-            } else if (chrtDataFmt == BoatDataFmt::WIND || chrtDataFmt == BoatDataFmt::COURSE || chrtDataFmt == BoatDataFmt::ROTATION) {
+            } else if (chrtDataFmt == BoatDataFmt::WIND || chrtDataFmt == BoatDataFmt::COURSE) {
                 // cross borders check for degree values; shift values to [-PI..0..PI]; when crossing borders, range is 2x PI degrees
 
                 double normCurrVal = WindUtils::to2PI(chrtVal - chrtMin);
@@ -425,16 +436,16 @@ void Chart::drawChartLines(const ChrtDir chrtDir, const int8_t chrtIntv, const d
 }
 
 // Set current chart point to draw
-Pos Chart::setChartPoint(const int i, const ChrtDir chrtDir, const double chrtVal, const double chrtScale)
+tPos Chart::setChartPoint(const int i, const ChrtDir chrtDir, const double chrtVal, const double chrtScale)
 {
-    Pos currentPoint;
+    tPos currentPoint;
 
     if (chrtDir == HORIZONTAL) {
         currentPoint.x = cRoot.x + i; // Position in chart area
 
-        if (chrtDataFmt == BoatDataFmt::WIND || chrtDataFmt == BoatDataFmt::COURSE || chrtDataFmt == BoatDataFmt::ROTATION) { // degree type value
+        if (chrtDataFmt == BoatDataFmt::WIND || chrtDataFmt == BoatDataFmt::COURSE) { // degree type value
             currentPoint.y = cRoot.y + static_cast<int>((WindUtils::to2PI(chrtVal - chrtMin) * chrtScale) + 0.5); // calculate chart point and round
-        } else if (chrtDataFmt == BoatDataFmt::DEPTH) { // print low values at top
+        } else if (chrtDataFmt == BoatDataFmt::DEPTH || chrtDataFmt == BoatDataFmt::ROTATION) { // print low values at top
             currentPoint.y = cRoot.y + static_cast<int>(((chrtVal - chrtMin) * chrtScale) + 0.5); // calculate chart point and round
         } else { // any other data format
             currentPoint.y = cRoot.y + valAxis - static_cast<int>(((chrtVal - chrtMin) * chrtScale) + 0.5); // calculate chart point and round
@@ -443,7 +454,7 @@ Pos Chart::setChartPoint(const int i, const ChrtDir chrtDir, const double chrtVa
     } else { // vertical chart
         currentPoint.y = cRoot.y + timAxis - i; // Position in chart area
 
-        if (chrtDataFmt == BoatDataFmt::WIND || chrtDataFmt == BoatDataFmt::COURSE || chrtDataFmt == BoatDataFmt::ROTATION) { // degree type value
+        if (chrtDataFmt == BoatDataFmt::WIND || chrtDataFmt == BoatDataFmt::COURSE) { // degree type value
             currentPoint.x = cRoot.x + static_cast<int>((WindUtils::to2PI(chrtVal - chrtMin) * chrtScale) + 0.5); // calculate chart point and round
         } else {
             currentPoint.x = cRoot.x + static_cast<int>(((chrtVal - chrtMin) * chrtScale) + 0.5); // calculate chart point and round
@@ -631,7 +642,7 @@ void Chart::prntCurrValue(const ChrtDir chrtDir, GwApi::BoatValue& currValue)
 // print message for no valid data availabletemplate <typename T>
 void Chart::prntNoValidData(const ChrtDir chrtDir)
 {
-    Pos p;
+    tPos p;
 
     getdisplay().setFont(&Ubuntu_Bold10pt8b);
 
@@ -739,7 +750,7 @@ void Chart::prntHorizChartThreeValueAxisLabel(const GFXfont* font)
 
     // print top axis label
     axLabel = (chrtDataFmt == BoatDataFmt::WIND || chrtDataFmt == BoatDataFmt::COURSE || chrtDataFmt == BoatDataFmt::ROTATION || chrtDataFmt == BoatDataFmt::DEPTH) ? chrtMin : chrtMax;
-    formatLabel(axLabel).toCharArray(sVal, 11);
+    formatLabel(std::round(axLabel)).toCharArray(sVal, 11); // round, so that cutting off decimals below does not truncate
     if (chrtDataFmt == BoatDataFmt::XDR_PRESSUREBAR || chrtDataFmt == BoatDataFmt::XDR_PRESSUREPA) {
         snprintf(sVal, sizeof(sVal), "%4.0f", axLabel);
         getdisplay().fillRect(cRoot.x, cRoot.y + 2, xOffset + 12, yOffset, bgColor); // Clear small area to remove potential chart lines
@@ -766,7 +777,7 @@ void Chart::prntHorizChartThreeValueAxisLabel(const GFXfont* font)
 
     // print bottom axis label
     axLabel = (chrtDataFmt == BoatDataFmt::WIND || chrtDataFmt == BoatDataFmt::COURSE || chrtDataFmt == BoatDataFmt::ROTATION || chrtDataFmt == BoatDataFmt::DEPTH) ? chrtMax : chrtMin;
-    formatLabel(axLabel).toCharArray(sVal, 11);
+    formatLabel(std::round(axLabel)).toCharArray(sVal, 11); // round, so that cutting off decimals below does not truncate
     if (chrtDataFmt == BoatDataFmt::XDR_PRESSUREBAR || chrtDataFmt == BoatDataFmt::XDR_PRESSUREPA) {
         getdisplay().fillRect(cRoot.x, cRoot.y + valAxis - 14, xOffset + 12, yOffset, bgColor); // Clear small area to remove potential chart lines
         drawTextRalign(cRoot.x + xOffset + 11, cRoot.y + valAxis, sVal); // range value
@@ -858,8 +869,8 @@ String Chart::formatLabel(const double& label)
         snprintf(sVal, sizeof(sVal), "%03.0f", label); // Format 3 numbers with prefix zero
 
     } else if (chrtDataFmt == BoatDataFmt::ROTATION) {
-        if (label > -9.995 && label < 9.995) {
-            snprintf(sVal, sizeof(sVal), "%3.2f", label);
+        if (label > -9.95 && label < 9.95) {
+            snprintf(sVal, sizeof(sVal), "%3.1f", label);
         } else {
             snprintf(sVal, sizeof(sVal), "%3.0f", label);
         }

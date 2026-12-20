@@ -576,7 +576,7 @@ const HstryBuffers::ParamMap& HstryBuffers::bufferParams()
         { "DPT", { 1000, 100, 0.0, 650.0, false } },
         { "HDM", { 1000, 10000, 0.0, M_TWOPI, true } },
         { "HDT", { 1000, 10000, 0.0, M_TWOPI, true } },
-        { "ROT", { 1000, 10000, -M_PI / 180.0 * 99.0, M_PI / 180.0 * 99.0, true } }, // min/max is -/+ 99 degrees for "rate of turn"
+        { "ROT", { 1000, 10000, -M_PI / 180.0 * 99.0, M_PI / 180.0 * 99.0, false } }, // min/max is -/+ 99 degrees for "rate of turn"
         { "SOG", { 1000, 1000, 0.0, 65.0, false } },
         { "STW", { 1000, 1000, 0.0, 65.0, false } },
         { "TWA", { 1000, 10000, 0.0, M_TWOPI, true } },

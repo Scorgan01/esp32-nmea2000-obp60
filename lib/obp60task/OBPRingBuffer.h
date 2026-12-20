@@ -57,6 +57,7 @@ private:
     String dataFmt; // Format of boat data in buffer
     int updFreq; // Update frequency in milliseconds
     double mltplr; // Multiplier which transforms original <double> value into buffer type format
+    double offset; // Offset subtracted before storing (= <minValue>); allows negative values in unsigned buffer types
     double lowest; // low value range for boat data in this buffer; needs to be => BUFMIN_VAL
     double highest; // high value range for boat data in this buffer; needs to be < BUFMAX_VAL, since BUFMAX_VAL indicates invalid entries
 

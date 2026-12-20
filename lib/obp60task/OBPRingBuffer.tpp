@@ -39,6 +39,7 @@ void RingBuffer<T>::initCommon()
     dataFmt = "";
     updFreq = -1;
     mltplr = 1;
+    offset = 0;
     BUFMIN_VAL = static_cast<double>(NUMLIMIT_LOW);
     BUFMAX_VAL = static_cast<double>(NUMLIMIT_HIGH);
     lowest = BUFMIN_VAL;
@@ -55,8 +56,9 @@ void RingBuffer<T>::setMetaData(String name, String format, int updateFrequency,
     dataFmt = format;
     updFreq = updateFrequency;
     mltplr = multiplier;
-    BUFMIN_VAL = static_cast<double>(NUMLIMIT_LOW) / mltplr; // lowest possible buffer value; converted to external view
-    BUFMAX_VAL = static_cast<double>(NUMLIMIT_HIGH) / mltplr; // highest possible buffer value; converted to external view
+    offset = minValue; // values are stored relative to <minValue>: raw = (value - offset) * mltplr; must not change after data has been added
+    BUFMIN_VAL = static_cast<double>(NUMLIMIT_LOW) / mltplr + offset; // lowest possible buffer value; converted to external view
+    BUFMAX_VAL = static_cast<double>(NUMLIMIT_HIGH) / mltplr + offset; // highest possible buffer value; converted to external view
     lowest = std::max(BUFMIN_VAL, minValue); // low value range, set by user
     highest = std::min(std::nextafter(BUFMAX_VAL, -std::numeric_limits<double>::infinity()), maxValue); // high value range, set by user; maximum is 1 tick lower than BUFMAX_VAL
 }
@@ -130,7 +132,7 @@ void RingBuffer<T>::add(const double& value)
     if (value < lowest || value > highest) {
         buffer[head] = NUMLIMIT_HIGH; // Store maximum buffer value if data value is out of range
     } else {
-        buffer[head] = static_cast<T>(std::round(value * mltplr));
+        buffer[head] = static_cast<T>(std::round((value - offset) * mltplr));
     }
     last = head;
 
@@ -156,7 +158,10 @@ double RingBuffer<T>::get(size_t index) const
     }
 
     size_t realIndex = (first + index) % capacity;
-    return static_cast<double>(buffer[realIndex] / mltplr); // is BUFMAX_VAL if value is invalid
+    if (buffer[realIndex] == NUMLIMIT_HIGH) {
+        return BUFMAX_VAL; // invalid value
+    }
+    return static_cast<double>(buffer[realIndex]) / mltplr + offset;
 }
 
 // Operator[] for convenient access (same as get())

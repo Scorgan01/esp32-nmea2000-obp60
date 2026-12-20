@@ -346,22 +346,30 @@ FormattedData formatValue(GwApi::BoatValue *value, CommonData &commondata, bool 
             rawvalue = value->value;
         }
         else {
-            rawvalue = 0.04 + float(random(0, 10)) / 100.0;
+            rawvalue = float(random(-13, 14)) / 100.0; // random ROT values from [-0.13..+0.13] rad/s (approx. -/+ 7.5 deg/s)
             rotation = rawvalue;
         }
         rotation = rotation * 57.2958;      // Unit conversion form rad/s to deg/s
         result.unit = "Deg/s";
-        if (rotation < -100){
+        if (rotation < -99){
             rotation = -99;
         }
-        if (rotation > 100){
+        if (rotation > 99){
             rotation = 99;
         }
-        if (rotation > -10 && rotation < 10){
-            snprintf(buffer, bsize, "%3.2f", rotation);
+        double absRotation = fabs(rotation);
+        if (absRotation < limit_dec_10) {
+            const char* fmt = fmt_dec_1;
+            if (rotation < 0 && fmt[0] == '!') {
+                fmt++; // ignore the "!" at the leading string position and enable printing "-" sign
+            }
+            snprintf(buffer, bsize, fmt, rotation);
         }
-        if (rotation <= -10 || rotation >= 10){
-            snprintf(buffer, bsize, "%3.0f", rotation);
+        else if (absRotation < limit_dec_100) {
+            snprintf(buffer, bsize, fmt_dec_10, rotation);
+        }
+        else {
+            snprintf(buffer, bsize, fmt_dec_100, rotation);
         }
         result.cvalue = rotation;
     }
@@ -525,10 +533,15 @@ FormattedData formatValue(GwApi::BoatValue *value, CommonData &commondata, bool 
         else{
             result.unit = "K";
         }
-        if(temp < limit_dec_10) {
-            snprintf(buffer, bsize, fmt_dec_1, temp);
+        double absTemp = fabs(temp);
+        if (absTemp < limit_dec_10) {
+            const char* fmt = fmt_dec_1;
+            if (temp < 0 && fmt[0] == '!') {
+                fmt++; // ignore the "!" at the leading string position and enable printing "-" sign
+            }
+            snprintf(buffer, bsize, fmt, temp);
         }
-        else if (temp < limit_dec_100) {
+        else if (absTemp < limit_dec_100) {
             snprintf(buffer, bsize, fmt_dec_10, temp);
         }
         else {
@@ -666,10 +679,15 @@ FormattedData formatValue(GwApi::BoatValue *value, CommonData &commondata, bool 
             rawvalue = 21.8 + float(random(0, 50)) / 10.0;
             temperature = rawvalue;
         }
-        if (temperature < limit_dec_10) {
-            snprintf(buffer, bsize, fmt_dec_1, temperature);
+        double absTemperature = fabs(temperature);
+        if (absTemperature < limit_dec_10) {
+            const char* fmt = fmt_dec_1;
+            if (temperature < 0 && fmt[0] == '!') {
+                fmt++; // ignore the "!" at the leading string position and enable printing "-" sign
+            }
+            snprintf(buffer, bsize, fmt, temperature);
         }
-        else if (temperature < limit_dec_100) {
+        else if (absTemperature < limit_dec_100) {
             snprintf(buffer, bsize, fmt_dec_10, temperature);
         }
         else {
@@ -689,10 +707,15 @@ FormattedData formatValue(GwApi::BoatValue *value, CommonData &commondata, bool 
             rawvalue = 21.8 + float(random(0, 50)) / 10.0;
             temperature = rawvalue;
         }
-        if (temperature < limit_dec_10) {
-            snprintf(buffer, bsize, fmt_dec_1, temperature);
+        double absTemperature = fabs(temperature);
+        if (absTemperature < limit_dec_10) {
+            const char* fmt = fmt_dec_1;
+            if (temperature < 0 && fmt[0] == '!') {
+                fmt++; // ignore the "!" at the leading string position and enable printing "-" sign
+            }
+            snprintf(buffer, bsize, fmt, temperature);
         }
-        else if(temperature < limit_dec_100) {
+        else if (absTemperature < limit_dec_100) {
             snprintf(buffer, bsize, fmt_dec_10, temperature);
         }
         else {
